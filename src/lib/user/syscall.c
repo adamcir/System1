@@ -8,7 +8,7 @@ void system1_set_syscall_handler(system1_syscall_handler_t handler) {
 }
 
 int system1_syscall(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
-#if defined(__i386__)
+#if defined(__i386__) || defined(__x86_64__)
     int result;
 
     __asm__ volatile (

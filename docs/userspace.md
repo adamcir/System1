@@ -98,9 +98,7 @@ through POSIX `_exit()`.
 
 ## x86-64
 
-The x86-64 SPRG is built and installed in `/bin`, but x86-64 ring-3 execution
-is not enabled yet. `execve()` returns `ENOSYS` there until its architecture
-entry/return path is implemented.
+The x86-64 target uses native long-mode ring 3 with 64-bit argc/argv/envp stack entries and a 16-byte aligned initial stack. SPRG v1 retains its low-address slots and 64 KiB file limit. The int 0x80 syscall ABI uses EAX/EBX/ECX/EDX/ESI, so pointers must remain below 4 GiB. SMU is built separately for each architecture; the native x86-64 loader rejects i386 images.
 
 
 ## Shell configuration

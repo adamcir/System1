@@ -7,9 +7,7 @@
 #include "types.h"
 #include "klog.h"
 
-/* Run 32-bit SPRG binaries in IA-32 compatibility mode on a 64-bit kernel.
- * Their original int 0x80 ABI remains unchanged.
- */
+/* Native long-mode SPRG v1 userspace in reserved low memory. */
 #define GDT_KERNEL_CODE 0x08u
 #define GDT_KERNEL_DATA 0x10u
 #define GDT_USER_CODE32 0x1Bu
@@ -141,17 +139,15 @@ static int build_initial_stack(uintptr_t stack_min, uintptr_t stack_top,
         if (rc < 0) return rc;
     }
 
-    sp &= ~(uintptr_t)3u;
-
-#define PUSH_U32(v) do {     if (sp < stack_min + 4u) return -POSIX_ENOSPC;     sp -= 4u;     *(uint32_t*)sp = (uint32_t)(v); } while (0)
-
-    PUSH_U32(0u);
-    for (i = envc; i > 0u; --i) PUSH_U32(env_addr[i - 1u]);
-    PUSH_U32(0u);
-    for (i = argc; i > 0u; --i) PUSH_U32(argv_addr[i - 1u]);
-    PUSH_U32(argc);
-
-#undef PUSH_U32
+    sp &= ~(uintptr_t)15u;
+    if ((argc + envc + 3u) & 1u) sp -= 8u;
+#define PUSH_U64(v) do { if (sp < stack_min + 8u) return -POSIX_ENOSPC; sp -= 8u; *(uint64_t*)sp = (uint64_t)(v); } while (0)
+    PUSH_U64(0u);
+    for (i = envc; i > 0u; --i) PUSH_U64(env_addr[i - 1u]);
+    PUSH_U64(0u);
+    for (i = argc; i > 0u; --i) PUSH_U64(argv_addr[i - 1u]);
+    PUSH_U64(argc);
+#undef PUSH_U64
 
     *out_sp = sp;
     return 0;
@@ -159,7 +155,7 @@ static int build_initial_stack(uintptr_t stack_min, uintptr_t stack_top,
 
 int usermode_init(void) {
     /* Diagnostics visible on the COM1 SMOD recovery channel. */
-    klog_info("compat32", "Setting up 32-bit compatibility userspace");
+    klog_info("usermode64", "Setting up native x86-64 userspace");
     uint64_t base = (uint64_t)(uintptr_t)&g_usermode_tss;
     uint64_t limit = (uint64_t)sizeof(g_usermode_tss) - 1u;
     uint16_t selector = GDT_TSS;
@@ -170,7 +166,7 @@ int usermode_init(void) {
 
     g_usermode_gdt[1] = 0x00AF9A000000FFFFull; /* kernel 64-bit code */
     g_usermode_gdt[2] = 0x00CF92000000FFFFull; /* kernel data */
-    g_usermode_gdt[3] = 0x00CFFA000000FFFFull; /* ring-3 32-bit code */
+    g_usermode_gdt[3] = 0x00AFFA000000FFFFull; /* ring-3 64-bit code */
     g_usermode_gdt[4] = 0x00CFF2000000FFFFull; /* ring-3 data */
     g_usermode_gdt[5] = (limit & 0xffffull) |
         ((base & 0xffffffull) << 16) | (0x89ull << 40) |
@@ -181,7 +177,7 @@ int usermode_init(void) {
         &g_usermode_kernel_stacks[0][USERMODE_KERNEL_STACK_SIZE];
     g_usermode_tss.iomap_base = sizeof(g_usermode_tss);
 
-    klog_info("compat32", "TSS and GDT initialized");
+    klog_info("usermode64", "TSS and GDT initialized");
     g_usermode_gdt_ptr.limit = sizeof(g_usermode_gdt) - 1u;
     g_usermode_gdt_ptr.base = (uint64_t)(uintptr_t)&g_usermode_gdt[0];
     __asm__ volatile ("lgdt %0" : : "m"(g_usermode_gdt_ptr) : "memory");
@@ -193,7 +189,7 @@ int usermode_init(void) {
         paging_set_user_range(USERMODE_I386_SHELL_STACK_MIN, USERMODE_I386_SHELL_STACK_TOP, 1u))
         return -1;
     g_usermode_exec_depth = 0u;
-    klog_info("compat32", "Ring-3 pages mapped");
+    klog_info("usermode64", "Ring-3 pages mapped");
     return 0;
 }
 
@@ -216,15 +212,16 @@ int usermode_exec(const char* path, char* const argv[], char* const envp[]) {
         return -POSIX_ENOSPC;
     }
 
-    rc = sprg_validate_file(path, SPRG_ARCH_I386, &image);
+    rc = sprg_validate_file(path, SPRG_ARCH_X86_64, &image);
     if (rc != SPRG_OK) {
-        klog_info("compat32", "SPRG validation failed");
+        klog_info("usermode64", "SPRG validation failed");
         return sprg_error_to_posix(rc);
     }
-    klog_info("compat32", "SPRG validated");
+    klog_info("usermode64", "SPRG validated");
 
     if (image_fits_slot(&image, USERMODE_I386_PROGRAM_MIN,
                         USERMODE_I386_PROGRAM_MAX)) {
+        if (g_usermode_exec_depth != 0u && process_core_current()->entry_ip < USERMODE_I386_PROGRAM_MAX) return -POSIX_ENOSPC;
         program_min = USERMODE_I386_PROGRAM_MIN;
         program_max = USERMODE_I386_PROGRAM_MAX;
         stack_min = USERMODE_I386_STACK_MIN;
@@ -242,12 +239,12 @@ int usermode_exec(const char* path, char* const argv[], char* const envp[]) {
         return -POSIX_ENOEXEC;
     }
 
-    rc = sprg_load_file(path, SPRG_ARCH_I386, program_min, program_max, &image);
+    rc = sprg_load_file(path, SPRG_ARCH_X86_64, program_min, program_max, &image);
     if (rc != SPRG_OK) {
-        klog_info("compat32", "SPRG loading failed");
+        klog_info("usermode64", "SPRG loading failed");
         return sprg_error_to_posix(rc);
     }
-    klog_info("compat32", "SPRG loaded");
+    klog_info("usermode64", "SPRG loaded");
 
     for (i = 0u; i < image.segment_count; ++i) {
         const sprg_segment_t* seg = &image.segments[i];
@@ -265,10 +262,10 @@ int usermode_exec(const char* path, char* const argv[], char* const envp[]) {
                                     image.segment_count, image.file_size,
                                     initial_sp);
     if (child == 0) {
-        klog_info("compat32", "Process table full");
+        klog_info("usermode64", "Process table full");
         return -POSIX_ENOSPC;
     }
-    klog_info("compat32", "Entering ring3 process");
+    klog_info("usermode64", "Entering ring3 process");
 
     old_saved_rsp = g_usermode_saved_rsp;
     old_saved_rflags = g_usermode_saved_rflags;

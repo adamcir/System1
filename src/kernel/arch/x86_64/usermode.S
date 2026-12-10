@@ -4,7 +4,7 @@
 .extern g_usermode_saved_rsp
 .extern g_usermode_saved_rflags
 
-/* Compatibility int 0x80: eax syscall, ebx/ecx/edx/esi arguments. */
+/* Native SPRG v1 int 0x80: low-address arguments. */
 .global syscall_entry
 .type syscall_entry,@function
 syscall_entry:
@@ -32,7 +32,8 @@ syscall_entry:
     movl 80(%rsp), %r8d
     call syscall_dispatch
     cli
-    movl %eax, 112(%rsp)
+    cltq
+    movq %rax, 112(%rsp)
     popq %r15
     popq %r14
     popq %r13

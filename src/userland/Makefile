@@ -2,7 +2,17 @@ I386_CC ?= $(shell command -v i686-elf-gcc 2>/dev/null || command -v i686-linux-
 I386_LD ?= $(shell command -v i686-elf-ld 2>/dev/null || command -v i686-linux-gnu-ld 2>/dev/null || command -v ld 2>/dev/null)
 
 ROOT_DIR := ../..
-BUILD_DIR := build/i386
+ARCH ?= i386
+BUILD_DIR := build/$(ARCH)
+ifeq ($(ARCH),x86_64)
+I386_CC := $(shell command -v x86_64-elf-gcc 2>/dev/null || command -v x86_64-linux-gnu-gcc 2>/dev/null || command -v gcc)
+I386_LD := $(shell command -v x86_64-elf-ld 2>/dev/null || command -v x86_64-linux-gnu-ld 2>/dev/null || command -v ld)
+ARCH_FLAGS := -m64 -mno-red-zone -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables
+LD_ARCH := elf_x86_64
+else
+ARCH_FLAGS := -m32
+LD_ARCH := elf_i386
+endif
 SMU_DIR := smu
 CFLAGS := -ffreestanding -fno-pic -fno-pie -fno-stack-protector -nostdlib -nostdinc -Os -Wall -Wextra -I$(ROOT_DIR)/include
 
@@ -32,41 +42,41 @@ all: $(MSH_PRG) $(COMMAND_PRGS)
 $(BUILD_DIR):
 	mkdir -p $@
 
-$(BUILD_DIR)/crt0.o: crt0.i386.S | $(BUILD_DIR)
-	$(I386_CC) $(CFLAGS) -m32 -c $< -o $@
+$(BUILD_DIR)/crt0.o: crt0.$(ARCH).S | $(BUILD_DIR)
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/unistd.o: $(ROOT_DIR)/src/lib/user/unistd.c | $(BUILD_DIR)
-	$(I386_CC) $(CFLAGS) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/syscall.o: $(ROOT_DIR)/src/lib/user/syscall.c | $(BUILD_DIR)
-	$(I386_CC) $(CFLAGS) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/errno.o: $(ROOT_DIR)/src/lib/user/errno.c | $(BUILD_DIR)
-	$(I386_CC) $(CFLAGS) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/msh.o: $(SMU_DIR)/shell/msh.c $(SMU_DIR)/shell/redir.h | $(BUILD_DIR)
-	$(I386_CC) $(CFLAGS) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(SMU_FS_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/fs/%.c | $(BUILD_DIR)
-	$(I386_CC) $(CFLAGS) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(SMU_CORE_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/core/%.c | $(BUILD_DIR)
-	$(I386_CC) $(CFLAGS) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(SMU_SYSTEM_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/system/%.c | $(BUILD_DIR)
-	$(I386_CC) $(CFLAGS) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(SMU_EDITOR_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/editor/%.c | $(BUILD_DIR)
-	$(I386_CC) $(CFLAGS) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/redir.o: $(SMU_DIR)/shell/redir.c $(SMU_DIR)/shell/redir.h | $(BUILD_DIR)
-	$(I386_CC) $(CFLAGS) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
-$(MSH_PRG): linker.shell.i386.ld $(BUILD_DIR)/msh.o $(BUILD_DIR)/redir.o $(COMMON_OBJS)
-	$(I386_LD) -m elf_i386 -T linker.shell.i386.ld --oformat=binary -o $@ $(BUILD_DIR)/msh.o $(BUILD_DIR)/redir.o $(COMMON_OBJS)
+$(MSH_PRG): linker.shell.$(ARCH).ld $(BUILD_DIR)/msh.o $(BUILD_DIR)/redir.o $(COMMON_OBJS)
+	$(I386_LD) -m $(LD_ARCH) -T linker.shell.$(ARCH).ld --oformat=binary -o $@ $(BUILD_DIR)/msh.o $(BUILD_DIR)/redir.o $(COMMON_OBJS)
 
-$(BUILD_DIR)/%.prg: linker.command.i386.ld $(BUILD_DIR)/%.o $(COMMON_OBJS)
-	$(I386_LD) -m elf_i386 -T linker.command.i386.ld --oformat=binary -o $@ $(BUILD_DIR)/$*.o $(COMMON_OBJS)
+$(BUILD_DIR)/%.prg: linker.command.$(ARCH).ld $(BUILD_DIR)/%.o $(COMMON_OBJS)
+	$(I386_LD) -m $(LD_ARCH) -T linker.command.$(ARCH).ld --oformat=binary -o $@ $(BUILD_DIR)/$*.o $(COMMON_OBJS)
 
 check: all
 	@for f in $(MSH_PRG) $(COMMAND_PRGS); do \

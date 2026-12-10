@@ -228,7 +228,8 @@ $(KERNELFLP_ELF): $(LDSFLP) $(BUILD_OBJ)/entry_floppy_i386.o $(BUILD_OBJ)/isr_fl
 		$(BUILD_OBJ)/entry_floppy_i386.o $(BUILD_OBJ)/isr_floppy_i386.o $(BUILD_OBJ)/usermode_floppy_i386.o $(BUILD_OBJ)/kernel_i386_floppy.o $(BUILD_OBJ)/floppy_early_smod.o $(FLP_MODULE_OBJS)
 
 user-programs:
-	$(MAKE) -C src/userland all
+	$(MAKE) -C src/userland ARCH=i386 all
+	$(MAKE) -C src/userland ARCH=x86_64 all
 
 $(ISO32): user-programs $(SMOD_I386_FILES) $(KERNEL32_ELF) tools/mkiso-i386.sh | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkiso-i386.sh

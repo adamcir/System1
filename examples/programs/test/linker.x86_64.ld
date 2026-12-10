@@ -3,7 +3,7 @@ ENTRY(_start)
 
 SECTIONS
 {
-    . = 0x00400000;
+    . = 0x00060000;
     __sprg_base = .;
 
     .sprg_header : {

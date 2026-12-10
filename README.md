@@ -111,7 +111,7 @@ make run-32
 make run-64
 ```
 
-The x86-64 kernel target is built and bootable, but the complete ring-3 userspace execution path is still focused on i386.
+The x86-64 target builds native 64-bit SMU and runs SPRG v1 programs in long-mode ring 3. The current synchronous process model and low-address program slots remain.
 
 ### i386 Floppy
 
