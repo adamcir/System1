@@ -87,3 +87,17 @@ backend is needed to interact with COM1 on the host.
 
 On ISO builds run make run-32 and make run-64. This is a source-level
 implementation; the smoke tests require actual builds and QEMU.
+
+## Console appearance
+
+Logon appends to the existing KLOG output rather than clearing the screen,
+including when restarted after logout or Ctrl-C. MSh prints the welcome message
+after login, displays /etc/motd directly, runs the login scripts, then displays
+the prompt. The device name defaults to system1 and is configured in
+/etc/hostname. Set prompt_device=tty in /etc/msh.cfg to display tty1 or ttyS0
+instead. With the default cwd prompt mode, home is ~/ and home subdirectories
+are ~/name, while other directories retain their absolute paths.
+
+    root@system1: ~/ >
+    root@system1: /bin >
+    guest@system1: ~/ >

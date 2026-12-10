@@ -31,14 +31,15 @@ static void shell_path(char* out, unsigned cap) {
 int main(int argc, char** argv, char** envp) {
     char name[SYSTEM1_USER_NAME_CAP], path[96];
     unsigned n = 0u, i;
-    system1_user_t user;
     char* shell_args[] = {"msh", "--login", 0};
     char* shell_env[] = {"TTY=tty1", 0};
     (void)argc; (void)argv;
     for (i = 0; envp && envp[i]; ++i)
         if (u_streq(envp[i], "TTY=ttyS0")) shell_env[0] = "TTY=ttyS0";
-    (void)ioctl(STDOUT_FILENO, TIOCCLEAR, 0u);
-    u_puts("System/1 Logon\n");
+    (void)ioctl(STDOUT_FILENO, TIOCSCOLOR, TTY_COLOR_WHITE);
+    u_puts("\nSystem/1 Logon (");
+    u_puts(shell_env[0] + 4u);
+    u_puts(")\n");
     u_puts("Development accounts: no password authentication\n\n");
     for (;;) {
         int key;
@@ -59,9 +60,6 @@ int main(int argc, char** argv, char** envp) {
         if (user_login(name) == 0) break;
         u_err("Unknown account or login unavailable.\n");
         (void)sleep(1);
-    }
-    if (user_info(&user) == 0) {
-        u_puts("Welcome, "); u_puts(user.name); u_puts(".\n");
     }
     shell_path(path, sizeof(path));
     /* An explicit syslogon entry is not a valid post-login shell. */

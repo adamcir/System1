@@ -81,9 +81,9 @@ int bootstrap_start_shell(void) {
     char* serial_env[] = {"TTY=ttyS0", 0};
     int rc;
     account_core_init();
+    klog_info("bootstrap", "System/1 Logon supervisor started");
     display_end_boot_mirror();
     tty_set_color(TTY_WHITE);
-    klog_info("bootstrap", "System/1 Logon supervisor started");
     for (;;) {
         uint64_t now = timer_ticks_get();
         if (devfs_lookup("tty1") >= 0 && !session_alive(local) && now >= retry_local) {

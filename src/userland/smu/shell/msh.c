@@ -22,6 +22,8 @@
 static system1_user_t g_user;
 static uint8_t g_logged_on;
 static uint8_t g_serial;
+static uint8_t g_prompt_device_tty;
+static char g_hostname[32] = "system1";
 static char g_path[64] = "/bin";
 static char g_prompt_text[32] = "msh";
 static char g_prompt_suffix[16] = " > ";
@@ -98,6 +100,9 @@ static void load_config(void) {
         } else if (key_matches(buf, start, end, "prompt_mode")) {
             copy_value(value, sizeof(value), buf, start, end, 11u);
             g_prompt_mode = u_streq(value, "name") ? PROMPT_MODE_NAME : PROMPT_MODE_CWD;
+        } else if (key_matches(buf, start, end, "prompt_device")) {
+            copy_value(value, sizeof(value), buf, start, end, 13u);
+            g_prompt_device_tty = u_streq(value, "tty");
         } else if (key_matches(buf, start, end, "prompt_text")) {
             copy_value(g_prompt_text, sizeof(g_prompt_text), buf, start, end, 11u);
         } else if (key_matches(buf, start, end, "prompt_suffix")) {
@@ -116,13 +121,44 @@ static void load_config(void) {
     }
 }
 
+/* Hostname is machine-wide; TTY names remain separate session identifiers. */
+static void load_hostname(void) {
+    char buf[64];
+    unsigned i = 0u, nlen;
+    int fd = open("/etc/hostname", O_RDONLY), n;
+    if (fd < 0) return;
+    n = read(fd, buf, sizeof(buf)-1u);
+    (void)close(fd);
+    if (n <= 0) return;
+    while (i < (unsigned)n && buf[i] != '\n' && buf[i] != '\r') {
+        char c = buf[i++];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.')) return;
+    }
+    nlen = i;
+    if (!nlen || nlen >= sizeof(g_hostname)) return;
+    buf[nlen] = 0;
+    (void)u_copy(g_hostname, sizeof(g_hostname), buf);
+}
+
+/* Read MOTD directly so a login does not consume an extra process slot. */
 static void show_motd(void) {
-    char* argv[3];
-    if (g_motd_file[0] == '\0') return;
-    argv[0] = "cat";
-    argv[1] = g_motd_file;
-    argv[2] = 0;
-    (void)execve("/bin/cat.prg", argv, 0);
+    char buf[256];
+    int fd, n, last = '\n';
+    if (!g_motd_file[0]) return;
+    fd = open(g_motd_file, O_RDONLY);
+    if (fd < 0) return;
+    while ((n = read(fd, buf, sizeof(buf))) > 0) {
+        unsigned pos = 0u;
+        while (pos < (unsigned)n) {
+            int wrote = write(STDOUT_FILENO, buf + pos, (unsigned)n - pos);
+            if (wrote <= 0) { (void)close(fd); return; }
+            pos += (unsigned)wrote;
+        }
+        last = buf[n-1];
+    }
+    (void)close(fd);
+    if (last != '\n') u_puts("\n");
 }
 
 static void history_mem_push(const char* line) {
@@ -213,10 +249,21 @@ static void append_history(const char* line) {
 
 static void print_prompt(void) {
     char cwd[128];
-    if (g_logged_on) { u_puts(g_user.name); u_puts(":"); }
+    if (g_logged_on) {
+        u_puts(g_user.name);
+        u_puts("@");
+        u_puts(g_prompt_device_tty ? (g_serial ? "ttyS0" : "tty1") : g_hostname);
+        u_puts(": ");
+    }
     if (g_prompt_mode == PROMPT_MODE_CWD) {
-        if (getcwd(cwd, sizeof(cwd)) != 0 && cwd[0] != '\0') u_puts(cwd);
-        else u_puts("/");
+        if (getcwd(cwd, sizeof(cwd)) != 0 && cwd[0] != '\0') {
+            unsigned h = g_logged_on ? u_strlen(g_user.home) : 0u, i = 0u;
+            if (h) while (i < h && cwd[i] == g_user.home[i]) ++i;
+            if (h && i == h && (cwd[i] == '\0' || cwd[i] == '/')) {
+                u_puts("~");
+                u_puts(cwd[i] ? cwd+i : "/");
+            } else u_puts(cwd);
+        } else u_puts("/");
     } else {
         u_puts(g_prompt_text);
     }
@@ -869,10 +916,15 @@ int main(int argc, char** argv, char** envp) {
         u_err("usage: msh [script.msh | -c command]\n"); return 2;
     }
 
+    load_hostname();
     load_history();
-    show_motd();
-    if (g_banner != 0u) u_puts(SMU_NAME " - MultiShell (MSh)\n");
     if (login) {
+        u_puts("\nSystem/1 MultiShell (MSh)\n");
+        if (g_logged_on) {
+            u_puts("Welcome, "); u_puts(g_user.name); u_puts(".\n\n");
+        }
+        show_motd();
+        u_puts("\n");
         rc = run_script("/etc/profile.msh", 1, &want_exit);
         if (want_exit) return rc;
         if (g_logged_on) {
@@ -882,6 +934,8 @@ int main(int argc, char** argv, char** envp) {
                 if (want_exit) return rc;
             }
         }
+    } else if (g_banner != 0u) {
+        u_puts(SMU_NAME " - MultiShell (MSh)\n");
     }
 
     for (;;) {
