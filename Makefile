@@ -6,7 +6,8 @@ X64_CC       ?= $(shell command -v x86_64-elf-gcc 2>/dev/null || command -v x86_
 X64_LD       ?= $(shell command -v x86_64-elf-ld 2>/dev/null || command -v x86_64-linux-gnu-ld 2>/dev/null || command -v ld 2>/dev/null)
 QEMU32       ?= qemu-system-i386 -m 32M
 QEMU64       ?= qemu-system-x86_64 -m 64M
-QEMUFLP      ?= qemu-system-i386 -m 1M
+QEMUFLP      ?= qemu-system-i386 -m 1M -serial stdio
+FLOPPY_CONSOLE ?=
 
 BUILD_DIR := build
 BUILD_OBJ := $(BUILD_DIR)/obj
@@ -103,6 +104,8 @@ $(BUILD_OBJ)/smod/x86_64/%.o: src/modules/pc/%.c include/smod.h | $(BUILD_OBJ)
 	mkdir -p $(dir $@)
 	$(X64_CC) $(CFLAGS_COMMON) -Iinclude -Isrc/kernel/core/interrupts -Isrc/kernel/core/input -Isrc/kernel/core/tty -Isrc/kernel/core/fs -Isrc/kernel/drivers/pc -m64 -mno-red-zone -mgeneral-regs-only -O2 -fpie -ffunction-sections -fno-builtin -fno-asynchronous-unwind-tables -c $< -o $@
 
+$(BUILD_OBJ)/smod/i386/fdc.o $(BUILD_OBJ)/smod/x86_64/fdc.o: src/kernel/drivers/pc/floppy_fdc.c
+
 $(BUILD_OBJ)/smod/i386/%.elf: $(BUILD_OBJ)/smod/i386/%.o tools/linker/linker.smod.ld
 	$(I386_LD) -m elf_i386 -nostdlib -T tools/linker/linker.smod.ld -o $@ $<
 
@@ -138,6 +141,7 @@ help:
 	@echo "  run-32            Run i386 ISO in QEMU"
 	@echo "  run-64            Run x86_64 ISO in QEMU"
 	@echo "  run-img-32        Run floppy image in QEMU"
+	@echo "  run-img-32-serial Run floppy image with MSh on COM1"
 	@echo "  modules-32      Build i386 module objects"
 	@echo "  modules-64    Build x86_64 module objects"
 	@echo "  modules-img-32 Build i386-floppy module objects"
@@ -241,7 +245,7 @@ $(ISO64): user-programs $(SMOD_X64_FILES) $(KERNEL64_ELF) tools/mkiso-x86_64.sh 
 
 $(IMG32): user-programs $(SMOD_I386_FILES) $(KERNELFLP_ELF) tools/mkimg-32.sh src/boot/simple32/stage1.asm src/boot/simple32/stage2.asm | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkimg-32.sh
-	SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkimg-32.sh
+	SMOD_MODULES='$(SMOD_DRIVERS)' FLOPPY_CONSOLE='$(FLOPPY_CONSOLE)' ./tools/mkimg-32.sh
 
 iso-32: $(ISO32)
 
@@ -264,6 +268,11 @@ run-x86_64: $(ISO64)
 
 run-img-32: $(IMG32)
 	$(QEMUFLP) -fda $(IMG32)
+
+
+.PHONY: run-img-32-serial
+run-img-32-serial: FLOPPY_CONSOLE=ttyS0
+run-img-32-serial: run-img-32
 
 clean:
 	rm -rf $(BUILD_DIR)

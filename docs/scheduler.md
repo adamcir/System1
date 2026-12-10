@@ -75,3 +75,9 @@ make run-64 QEMU64="qemu-system-x86_64 -m 64M -serial stdio"
 ```
 
 On the two ISO builds test multiple background jobs with spawn, inspect with ps/top and change priorities or kill from the other terminal. The floppy profile is intentionally not an asynchronous multitasking build.
+
+### Serial console on the 1 MiB floppy image
+
+The low-memory build has one synchronous shell, not two simultaneous MSh processes. Run `make run-img-32-serial` to select COM1 and attach it to the host terminal (default QEMUFLP now includes `-serial stdio`). Normal `make run-img-32` selects VGA/PS2 by default; `console=ttyS0` in the floppy kernel configuration selects serial instead. The serial shell's standard descriptors target COM1, and its children inherit them. Boot diagnostics are still mirrored; on exit or failure the VGA recovery shell is restored. ISO builds retain their separate concurrent sessions.
+
+Floppy sector I/O now uses a 512-byte aligned DMA bounce buffer and bounded FDC sense retries. This avoids DMA boundary failures caused by changed kernel layout and prevents a missing sense result from triggering an enormous nested polling loop.

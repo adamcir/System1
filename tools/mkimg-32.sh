@@ -69,6 +69,15 @@ fi
 "$OBJCOPY_BIN" -O binary "$KERNEL_ELF" "$KERNEL_RAW"
 
 cp -a "$ROOTFS_SRC_DIR" "$ROOTFS_BUILD_DIR"
+# Select the single shell endpoint of the low-memory image without editing source files.
+case "${FLOPPY_CONSOLE:-}" in
+  "") ;;
+  tty1|ttyS0)
+    sed -i '/^console=/d' "$ROOTFS_BUILD_DIR/etc/kernel.cfg"
+    printf 'console=%s\n' "$FLOPPY_CONSOLE" >> "$ROOTFS_BUILD_DIR/etc/kernel.cfg"
+    ;;
+  *) echo "Invalid FLOPPY_CONSOLE (expected tty1 or ttyS0)" >&2; exit 1 ;;
+esac
 find "$ROOTFS_BUILD_DIR" -type f -name '.gitkeep' -delete
 mkdir -p "$ROOTFS_BUILD_DIR/bin" "$ROOTFS_BUILD_DIR/boot/modules"
 for module in ${SMOD_MODULES:-com1 cmos}; do

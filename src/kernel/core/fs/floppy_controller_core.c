@@ -3,6 +3,9 @@
 
 /* Common sector-device adapter. No I/O ports or PC-specific DMA here. */
 static const system_floppy_controller_ops_t* controller;
+/* ISA DMA must not cross a 64 KiB boundary. A 512-byte aligned buffer
+ * also keeps DMA out of user buffers and transient kernel stacks. */
+static uint8_t dma_sector[512] __attribute__((aligned(512)));
 
 int floppy_controller_register(const system_floppy_controller_ops_t* ops) {
     if (!ops || ops->abi_version != SYSTEM_FLOPPY_ABI ||
@@ -15,12 +18,22 @@ int floppy_controller_register(const system_floppy_controller_ops_t* ops) {
 
 int floppy_controller_read_sector(void* buffer, uint32_t lba) {
     if (!controller || !buffer || lba >= 2880u) return FS_ERR_INVALID;
-    return controller->read_sector(buffer, lba);
+    {
+        uint32_t i;
+        int rc = controller->read_sector(dma_sector, lba);
+        if (rc != FS_OK) return rc;
+        for (i = 0u; i < 512u; ++i) ((uint8_t*)buffer)[i] = dma_sector[i];
+        return FS_OK;
+    }
 }
 
 int floppy_controller_write_sector(const void* buffer, uint32_t lba) {
     if (!controller || !buffer || lba >= 2880u) return FS_ERR_INVALID;
-    return controller->write_sector(buffer, lba);
+    {
+        uint32_t i;
+        for (i = 0u; i < 512u; ++i) dma_sector[i] = ((const uint8_t*)buffer)[i];
+        return controller->write_sector(dma_sector, lba);
+    }
 }
 
 void floppy_controller_reset(void) {

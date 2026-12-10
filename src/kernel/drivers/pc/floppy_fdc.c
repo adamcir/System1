@@ -91,6 +91,8 @@ static int pc_fdc_sense_interrupt(uint8_t* st0, uint8_t* cyl) {
     if (rc != FS_OK) {
         return rc;
     }
+    /* A sense with no pending interrupt returns only ST0 (0x80). */
+    if ((*st0 & 0xc0u) == 0x80u) return FS_ERR_NOT_FOUND;
     return pc_fdc_recv(cyl);
 }
 
@@ -142,6 +144,8 @@ static int pc_fdc_recalibrate(void) {
 
     for (i = 0u; i < 100000u; ++i) {
         rc = pc_fdc_sense_interrupt(&st0, &cyl);
+        if (rc != FS_OK && rc != FS_ERR_NOT_FOUND) return rc;
+        pc_fdc_io_delay();
         if (rc == FS_OK && (st0 & 0x20u) != 0u) {
             return (cyl == 0u) ? FS_OK : FS_ERR_READ_ONLY;
         }
@@ -191,6 +195,8 @@ static int pc_fdc_seek(uint8_t cylinder, uint8_t head) {
 
     for (i = 0u; i < 100000u; ++i) {
         rc = pc_fdc_sense_interrupt(&st0, &cyl);
+        if (rc != FS_OK && rc != FS_ERR_NOT_FOUND) return rc;
+        pc_fdc_io_delay();
         if (rc == FS_OK && (st0 & 0x20u) != 0u) {
             return (cyl == cylinder) ? FS_OK : FS_ERR_READ_ONLY;
         }
