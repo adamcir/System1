@@ -393,7 +393,10 @@ int fs_core_normalize_path(const char* cwd, const char* path, char* out, uint32_
                 return FS_ERR_INVALID;
             }
             char ch = *cursor++;
-            if (g_media_kind != FS_MEDIA_NONE && ch >= 'A' && ch <= 'Z') ch += 'a'-'A';
+            /* FAT/ISO names use canonical lowercase for permission records.
+               Virtual mounts own their namespace: ttyS0 must remain ttyS0. */
+            if (g_media_kind != FS_MEDIA_NONE && !pseudo_fs_is_path(temp) &&
+                ch >= 'A' && ch <= 'Z') ch += 'a'-'A';
             comp[comp_len++] = ch;
         }
         comp[comp_len] = '\0';

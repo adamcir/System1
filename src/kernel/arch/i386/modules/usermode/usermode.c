@@ -497,12 +497,16 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     if (!child) { rc = -POSIX_ENOSPC; goto done; }
     if (tty) {
         int fd = posix_open(tty, FS_O_RDWR);
-        if (fd < 0 || posix_dup2(fd, 0) < 0 || posix_dup2(fd, 1) < 0 || posix_dup2(fd, 2) < 0) {
+        /* Preserve the real open/dup error for the session supervisor. */
+        rc = fd < 0 ? fd : posix_dup2(fd, 0);
+        if (rc >= 0) rc = posix_dup2(fd, 1);
+        if (rc >= 0) rc = posix_dup2(fd, 2);
+        if (rc < 0) {
             if (fd >= 3) (void)posix_close(fd);
             child->state = PROCESS_STATE_ZOMBIE;
             process_core_select(parent);
             process_core_reap(child);
-            rc = -POSIX_EIO; goto done;
+            goto done;
         }
         if (fd >= 3) (void)posix_close(fd);
     }

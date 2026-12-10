@@ -74,13 +74,25 @@ static int session_alive(uint32_t pid) {
     }
     return 0;
 }
+/* Report a serial session failure only on COM1, never over the VGA prompt.
+ * One message per distinct error; retries continue without flooding either TTY. */
+static void serial_logon_error(int rc) {
+    const char* msg = "\nSystem/1: ttyS0 logon failed (errno ";
+    char digits[12];
+    uint32_t n=0u, err=(uint32_t)(-rc);
+    while (*msg) smod_serial_write(*msg++);
+    do { digits[n++]=(char)('0'+err%10u); err/=10u; } while(err);
+    while(n) smod_serial_write(digits[--n]);
+    msg="); retrying\n";
+    while(*msg) smod_serial_write(*msg++);
+}
 int bootstrap_start_shell(void) {
     uint32_t local = 0u, serial = 0u;
     uint64_t retry_local = 0u, retry_serial = 0u;
     char* args[] = {"/bin/syslogon.prg", 0};
     char* local_env[] = {"TTY=tty1", 0};
     char* serial_env[] = {"TTY=ttyS0", 0};
-    int rc;
+    int rc, serial_error=0, local_error=0;
     account_core_init();
     group_core_init();
     fs_core_perm_init();
@@ -93,14 +105,16 @@ int bootstrap_start_shell(void) {
             rc = usermode_spawn("/bin/syslogon.prg", args, local_env, 0);
             local = rc > 0 ? (uint32_t)rc : 0u;
             retry_local = now + 100u;
-            if (rc < 0) klog_info("bootstrap", "Local logon failed; retrying");
+            if (rc < 0 && rc != local_error) klog_info("bootstrap", "Local logon failed; retrying");
+            local_error = rc < 0 ? rc : 0;
         }
         if (smod_serial_rx_available() && devfs_lookup("ttyS0") >= 0 &&
             !session_alive(serial) && now >= retry_serial) {
             rc = usermode_spawn("/bin/syslogon.prg", args, serial_env, "/dev/ttyS0");
             serial = rc > 0 ? (uint32_t)rc : 0u;
             retry_serial = now + 100u;
-            if (rc < 0) klog_info("bootstrap", "Serial logon failed; retrying");
+            if (rc < 0 && rc != serial_error) serial_logon_error(rc);
+            serial_error = rc < 0 ? rc : 0;
         }
         usermode_pause();
     }

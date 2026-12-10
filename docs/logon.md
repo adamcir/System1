@@ -266,3 +266,20 @@ as name -> target, even when the target is missing. Long listings use the
 link's own metadata rather than that of its target. The color is restored to
 white after each name, and disabled automatically for redirected output.
 Use --color=never to disable it on a terminal. No QEMU flags changed.
+
+### Serial Logon regression
+
+Physical FAT12/ISO9660 path components are normalized to lowercase for DAC
+metadata. Components inside /dev and /proc preserve their case, including
+/dev/ttyS0. The PID 1 supervisor opens that exact device and binds the serial
+Logon's three standard descriptors to it. Failure messages include the actual
+errno and are sent only to COM1, once per changed error, while retries continue.
+They no longer overwrite the VGA login prompt. The normal QEMU commands and
+memory sizes are unchanged. The host needs a serial backend to interact with
+COM1 (the QEMU serial view where available, or an explicit backend override).
+
+Regression checks on all three profiles: log in on VGA; check ls -l /dev/ttyS0
+and open /dev/ttyS0 as root; verify an independent Logon on COM1, logout from
+one session, and verify the other remains running. Check relative lookup from
+/dev as well as /dev/../dev/ttyS0. On physical media /BIN/SYSLOGON.PRG and
+/bin/syslogon.prg still normalize identically.
