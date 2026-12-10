@@ -51,6 +51,10 @@ int devfs_is_terminal(uint32_t id) {
     return id < count && (devices[id].flags & DEVFS_TERMINAL) != 0u;
 }
 
+int devfs_is_serial_terminal(uint32_t id) {
+    return id < count && (devices[id].flags & DEVFS_SERIAL_TERMINAL) != 0u;
+}
+
 int devfs_open(uint32_t id, uint32_t flags) {
     uint32_t access = flags & FS_O_RDWR;
     if (id >= count) return FS_ERR_NOT_FOUND;
@@ -119,6 +123,12 @@ static int serial_write(void* ctx, uint32_t off, const char* data, uint32_t len,
     for (i = 0u; i < len; ++i) smod_serial_write(data[i]);
     *n = len; return FS_OK;
 }
+static int serial_read(void* ctx, uint32_t off, char* out, uint32_t cap, uint32_t* got) {
+    int ch; (void)ctx; (void)off;
+    while (*got < cap && (ch = smod_serial_read()) >= 0)
+        out[(*got)++] = (char)ch;
+    return FS_OK;
+}
 static int keyboard_read(void* ctx, uint32_t off, char* out, uint32_t cap, uint32_t* got) {
     int key; (void)ctx; (void)off;
     input_poll();
@@ -185,8 +195,10 @@ static const devfs_ops_t zero_ops = {zero_read, discard_write, 0};
 static const devfs_ops_t tty_ops = {tty_read, tty_write, 0};
 static const devfs_ops_t tty_out_ops = {0, tty_write, 0};
 static const devfs_ops_t vga_ops = {0, vga_write, 0};
-static const devfs_ops_t serial_ops = {0, serial_write, 0};
+static const devfs_ops_t serial_ops = {serial_read, serial_write, 0};
+static const devfs_ops_t serial_out_ops = {0, serial_write, 0};
 static const devfs_ops_t keyboard_ops = {keyboard_read, 0, 0};
+static const devfs_ops_t local_ops = {tty_read, vga_write, 0};
 static const devfs_ops_t kmsg_ops = {0, kmsg_write, 0};
 static const devfs_ops_t rtc_ops = {rtc_read, 0, rtc_size};
 static const devfs_ops_t disk_ops = {disk_read, 0, disk_size};
@@ -195,17 +207,18 @@ void devfs_init(void) {
     smod_clock_time_t t;
     block_device_t* d = block_core_get_root_device();
     int display = display_has_driver(), serial = smod_serial_available();
-    int input = input_has_driver();
+    int input = input_has_driver(), rx = smod_serial_rx_available();
     (void)devfs_register("null", DEVFS_CHAR, 0u, &null_ops, 0);
     (void)devfs_register("zero", DEVFS_CHAR, 0u, &zero_ops, 0);
     (void)devfs_register("kmsg", DEVFS_CHAR, 0u, &kmsg_ops, 0);
-    if (display || serial) {
+    if (display) {
         const devfs_ops_t* ops = input ? &tty_ops : &tty_out_ops;
         (void)devfs_register("tty", DEVFS_CHAR, DEVFS_TERMINAL, ops, 0);
         (void)devfs_register("console", DEVFS_CHAR, DEVFS_TERMINAL, ops, 0);
     }
     if (display) (void)devfs_register("vga0", DEVFS_CHAR, 0u, &vga_ops, 0);
-    if (serial) (void)devfs_register("ttyS0", DEVFS_CHAR, 0u, &serial_ops, 0);
+    if (display) (void)devfs_register("tty1", DEVFS_CHAR, DEVFS_TERMINAL, input ? &local_ops : &vga_ops, 0);
+    if (serial) (void)devfs_register("ttyS0", DEVFS_CHAR, DEVFS_TERMINAL | DEVFS_SERIAL_TERMINAL, rx ? &serial_ops : &serial_out_ops, 0);
     if (input) (void)devfs_register("kbd0", DEVFS_CHAR, 0u, &keyboard_ops, 0);
     if (smod_rtc_read(&t) == 0) (void)devfs_register("rtc0", DEVFS_CHAR, 0u, &rtc_ops, 0);
     /* Mounted boot media: raw reads only, to avoid corrupting its filesystem. */

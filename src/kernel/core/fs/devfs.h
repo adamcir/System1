@@ -6,6 +6,7 @@
 #define DEVFS_CHAR 0020000u
 #define DEVFS_BLOCK 0060000u
 #define DEVFS_TERMINAL 1u
+#define DEVFS_SERIAL_TERMINAL 2u
 
 typedef struct {
     int (*read)(void* ctx, uint32_t offset, char* out, uint32_t cap, uint32_t* got);
@@ -23,6 +24,7 @@ int devfs_lookup(const char* name);
 const char* devfs_name(uint32_t id);
 uint32_t devfs_count(void);
 int devfs_is_terminal(uint32_t id);
+int devfs_is_serial_terminal(uint32_t id);
 int devfs_stat(uint32_t id, fs_stat_t* st);
 int devfs_open(uint32_t id, uint32_t flags);
 int devfs_read(uint32_t id, uint32_t offset, char* out, uint32_t cap, uint32_t* got);

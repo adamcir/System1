@@ -386,11 +386,16 @@ future writeback caches.
 
 - `null`, `zero`: software devices (read/write).
 - `kmsg`: write messages to the actual kernel logger (write only).
-- `tty`, `console`: active terminal (read requires keyboard input; write routes to display/serial).
+- `tty`, `console`: active terminal (read requires keyboard input; write routes to the local display after boot).
 - `vga0`: direct text output to the registered display driver (write only).
-- `ttyS0`: active COM1 transmitter (write only; RX not implemented).
+- `tty1`: local VGA/PS/2 terminal.
+- `ttyS0`: separate COM1 terminal, 38400 baud 8N1, nonblocking byte receive and transmit.
 - `kbd0`: queued input key codes as bytes (read only; zero bytes if no event).
 - `rtc0`: date/time from a working RTC driver, as YYYY-MM-DD HH:MM:SS followed by newline (read only).
 - `fd0` or `ram0`: the existing boot-media block backend (read only, including unaligned byte reads). GRUB's memory-backed ISO is not a physical CD drive. Raw writes are disabled to protect the mounted filesystem.
 
-For example: `ls /dev`, `write /dev/vga0 Hello`, `write /dev/kmsg Test`, `cat /dev/rtc0`. Driver registration is not a general PCI/USB hardware scan. Other devices can use the internal `devfs_register()` API; the external SMOD ABI is unchanged.
+For example: `ls /dev`, `write /dev/vga0 Hello`, `write /dev/kmsg Test`, `cat /dev/rtc0`. Driver registration is not a general PCI/USB hardware scan. Other devices can use the internal `devfs_register()` API; SMOD ABI v4 adds UART receive; rebuild every module.
+
+### Separate terminals
+
+Boot diagnostics are mirrored until bootstrap starts the shell. Afterwards the standard descriptors and local console stay on VGA/PS/2. COM1 is not an alias of the local terminal. Its input, output, ANSI line editing and terminal ioctls are separate; an application may open ttyS0 and bind its descriptors to that endpoint. The UART is polled, not interrupt buffered. The existing synchronous exec model still starts only one shell by default. Independent simultaneously running MSh sessions require process scheduling, private address spaces and session startup; this change does not implement those.

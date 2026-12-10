@@ -5,7 +5,7 @@
 
 /* Native System Module container revision 1; no ELF loader is involved. */
 #define SMOD_FORMAT_VERSION 1u
-#define SMOD_API_VERSION 3u
+#define SMOD_API_VERSION 4u
 #define SMOD_ARCH_I386 1u
 #define SMOD_ARCH_X86_64 2u
 #define SMOD_FLAG_EXECUTABLE 1u
@@ -20,6 +20,8 @@ typedef struct system_irq_chip_ops system_irq_chip_ops_t;
 typedef struct system_floppy_controller_ops system_floppy_controller_ops_t;
 
 typedef void (*smod_uart_write_t)(char value);
+/* Nonblocking receive: -1 when no byte is ready, otherwise 0..255. */
+typedef int (*smod_uart_read_t)(void);
 
 typedef struct {
     uint16_t year;
@@ -32,7 +34,7 @@ typedef struct {
 
 typedef int (*smod_rtc_read_t)(smod_clock_time_t* time);
 
-/* SMOD ABI v3: driver callbacks remain inside resident .mod image.
+/* SMOD ABI v4 (legacy source type name retained): driver callbacks remain inside resident .mod image.
  * Registration is staged and committed only on successful module entry.
  */
 typedef struct {
@@ -44,6 +46,7 @@ typedef struct {
     int (*register_input)(const system_input_ops_t* ops);
     int (*register_irq_chip)(const system_irq_chip_ops_t* ops);
     int (*register_floppy)(const system_floppy_controller_ops_t* ops);
+    int (*register_uart_rx)(smod_uart_read_t read_byte);
 } smod_api_v3_t;
 
 typedef int (*smod_entry_fn_t)(const smod_api_v3_t* api);

@@ -8,7 +8,7 @@ import re
 
 MAGIC = b"SMOD"
 FMT_VERSION = 1
-API_VERSION = 3
+API_VERSION = 4
 ARCH = {"i386": 1, "x86_64": 2}
 HEADER = struct.Struct("<4sHHHHIIIII")
 LIMIT = 16384

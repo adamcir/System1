@@ -8,6 +8,7 @@
 #include "posix.h"
 #include "process_core.h"
 #include "tty.h"
+#include "module.h"
 
 typedef struct {
     uint8_t used;
@@ -454,6 +455,19 @@ static int fd_is_terminal(const fd_description_t* desc) {
     id = desc->node_id & ~PSEUDO_FD_TAG;
     return devfs_is_terminal(id);
 }
+static int fd_serial_terminal(const fd_description_t* desc) {
+    return desc && desc->kind == FD_KIND_VFS && PSEUDO_IS_FD(desc->node_id) &&
+           devfs_is_serial_terminal(desc->node_id & ~PSEUDO_FD_TAG);
+}
+static void fd_serial_text(const char* s) {
+    while (*s) smod_serial_write(*s++);
+}
+static void fd_serial_redraw(const fd_tty_line_t* line) {
+    uint32_t i;
+    fd_serial_text("\033[u\033[J");
+    for (i = 0u; i < line->len; ++i) smod_serial_write(line->buffer[i]);
+    for (i = line->len; i > line->cursor; --i) fd_serial_text("\033[D");
+}
 static int fd_terminal_input(const fd_description_t* desc) {
     return desc && (desc->kind == FD_KIND_TTY_IN ||
         (desc->kind == FD_KIND_VFS && fd_is_terminal(desc) &&
@@ -487,7 +501,15 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
 
     if (request == 0x5301u) {
         if (arg > (uint32_t)TTY_WHITE) return -POSIX_EINVAL;
-        tty_set_color((tty_color_t)arg);
+        if (fd_serial_terminal(desc)) {
+            static const char* const ansi[] = {
+                "\033[30m", "\033[34m", "\033[32m", "\033[36m",
+                "\033[31m", "\033[35m", "\033[33m", "\033[37m",
+                "\033[90m", "\033[94m", "\033[92m", "\033[96m",
+                "\033[91m", "\033[95m", "\033[93m", "\033[97m"
+            };
+            fd_serial_text(ansi[arg]);
+        } else tty_set_color((tty_color_t)arg);
         return 0;
     }
 
@@ -496,8 +518,8 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
 
         if (!fd_terminal_input(desc)) return -POSIX_ENOTTY;
         for (;;) {
-            input_poll();
-            key = input_take_key();
+            if (fd_serial_terminal(desc)) key = input_take_serial_key();
+            else { input_poll(); key = input_take_key(); }
             if (key == KEY_NONE) {
                 platform_cpu_idle();
                 continue;
@@ -512,8 +534,11 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
 
     if (request == 0x5303u) {
         if (!fd_terminal_input(desc)) return -POSIX_ENOTTY;
-        tty_get_cursor(&g_tty_line_row, &g_tty_line_col);
-        tty_text_begin(g_tty_line_row, g_tty_line_col);
+        if (fd_serial_terminal(desc)) fd_serial_text("\033[s");
+        else {
+            tty_get_cursor(&g_tty_line_row, &g_tty_line_col);
+            tty_text_begin(g_tty_line_row, g_tty_line_col);
+        }
         return 0;
     }
 
@@ -525,8 +550,9 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
         }
         if (line->cursor > line->len) return -POSIX_EINVAL;
 
-        tty_line_redraw(line->buffer, line->len, line->cursor,
-                        g_tty_line_row, g_tty_line_col);
+        if (fd_serial_terminal(desc)) fd_serial_redraw(line);
+        else tty_line_redraw(line->buffer, line->len, line->cursor,
+                             g_tty_line_row, g_tty_line_col);
         return 0;
     }
 
@@ -534,8 +560,8 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
         if (desc->kind != FD_KIND_TTY_OUT &&
             (desc->kind != FD_KIND_VFS || (desc->flags & FS_O_RDWR) == FS_O_RDONLY))
             return -POSIX_ENOTTY;
-        tty_clear();
-        tty_set_color(TTY_WHITE);
+        if (fd_serial_terminal(desc)) fd_serial_text("\033[0m\033[2J\033[H");
+        else { tty_clear(); tty_set_color(TTY_WHITE); }
         return 0;
     }
 

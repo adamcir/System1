@@ -49,6 +49,7 @@ static uint32_t smod_preloaded_count;
 static smod_uart_write_t active_uart;
 static smod_rtc_read_t active_rtc;
 static smod_uart_write_t pending_uart;
+static smod_uart_read_t active_uart_rx, pending_uart_rx;
 static smod_rtc_read_t pending_rtc;
 static uint8_t smod_in_entry;
 static system_display_ops_t loaded_display, pending_display;
@@ -104,11 +105,18 @@ static int smod_register_uart(smod_uart_write_t write_byte) {
     pending_uart = write_byte;
     return 0;
 }
+static int smod_register_uart_rx(smod_uart_read_t read_byte) {
+    if (!smod_in_entry || !read_byte || active_uart_rx || pending_uart_rx || !pending_uart) return -1;
+    pending_uart_rx = read_byte;
+    return 0;
+}
 static int smod_register_rtc(smod_rtc_read_t read_time) {
     if (!smod_in_entry || !read_time || active_rtc || pending_rtc) return -1;
     pending_rtc = read_time;
     return 0;
 }
+int smod_serial_rx_available(void) { return active_uart_rx != 0; }
+int smod_serial_read(void) { return active_uart_rx ? active_uart_rx() : -1; }
 int smod_serial_available(void) { return active_uart != 0; }
 void smod_serial_write(char value) {
     if (active_uart) active_uart(value);
@@ -175,7 +183,7 @@ static void smod_report_ready(void) {
 static const smod_api_v3_t smod_api = {
     SMOD_API_VERSION, smod_report_ready, smod_register_uart, smod_register_rtc,
     smod_register_display, smod_register_input, smod_register_irq_chip,
-    smod_register_floppy
+    smod_register_floppy, smod_register_uart_rx
 };
 
 /* One header validator for memory-resident and filesystem-backed SMOD. */
@@ -213,7 +221,7 @@ static int smod_activate(void* image, uint32_t entry_offset,
                          uint8_t from_arena, uint32_t aligned_size) {
     int rc;
     smod_entry_fn_t entry = (smod_entry_fn_t)((uint8_t*)image + entry_offset);
-    pending_uart = 0;
+    pending_uart = 0; pending_uart_rx = 0;
     pending_rtc = 0;
     pending_has_display = pending_has_input = 0u;
     pending_has_irq_chip = pending_has_floppy = 0u;
@@ -221,7 +229,7 @@ static int smod_activate(void* image, uint32_t entry_offset,
     rc = entry(&smod_api);
     smod_in_entry = 0u;
     if (rc != 0) {
-        pending_uart = 0;
+        pending_uart = 0; pending_uart_rx = 0;
         pending_rtc = 0;
         pending_has_display = pending_has_input = 0u;
         pending_has_irq_chip = pending_has_floppy = 0u;
@@ -229,8 +237,9 @@ static int smod_activate(void* image, uint32_t entry_offset,
     }
     if (from_arena) smod_boot_used += aligned_size;
     if (pending_uart) active_uart = pending_uart;
+    if (pending_uart_rx) active_uart_rx = pending_uart_rx;
     if (pending_rtc) active_rtc = pending_rtc;
-    pending_uart = 0;
+    pending_uart = 0; pending_uart_rx = 0;
     pending_rtc = 0;
     if (pending_has_display) {
         loaded_display = pending_display;

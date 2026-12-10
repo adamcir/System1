@@ -27,6 +27,7 @@ int display_register(const system_display_ops_t* ops);
 /* Temporary early-boot adapter; replaced by the SMOD bootstrap loader. */
 void display_platform_init(void);
 void display_init(void);
+void display_end_boot_mirror(void);
 int display_has_driver(void);
 void display_device_putc(char ch);
 void display_set_color(uint8_t color);

@@ -8,6 +8,7 @@
 #include "process.h"
 #include "syscall.h"
 #include "tty.h"
+#include "display.h"
 
 int bootstrap_init(uint32_t boot_magic, uint32_t boot_info_ptr) {
     (void)boot_magic;
@@ -105,6 +106,7 @@ int bootstrap_start_shell(void) {
     char* argv[2];
     int rc;
 
+    display_end_boot_mirror();
     bootstrap_load_shell_path(shell_path, FS_PATH_CAP);
     argv[0] = shell_path;
     argv[1] = 0;

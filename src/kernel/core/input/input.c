@@ -1,4 +1,5 @@
 #include "input.h"
+#include "module.h"
 
 static const system_input_ops_t* active_input;
 
@@ -28,4 +29,40 @@ char input_take_char(void) {
 }
 char input_last_char(void) {
     return active_input ? active_input->last_char() : 0;
+}
+
+/* Serial terminal input is deliberately not merged with the PS/2 queue. */
+int input_take_serial_key(void) {
+    static uint8_t escape_state, suppress_lf;
+    unsigned budget = 32u;
+    int ch;
+    while (budget-- && (ch = smod_serial_read()) >= 0) {
+        if (escape_state == 1u) {
+            escape_state = (ch == '[' || ch == 'O') ? 2u : 0u;
+            if (escape_state) continue;
+        } else if (escape_state == 2u) {
+            escape_state = 0u;
+            switch (ch) {
+                case 'A': return KEY_UP;
+                case 'B': return KEY_DOWN;
+                case 'C': return KEY_RIGHT;
+                case 'D': return KEY_LEFT;
+                case '2': escape_state = 3u; continue;
+                case '3': escape_state = 4u; continue;
+                default: continue;
+            }
+        } else if (escape_state >= 3u) {
+            uint8_t state = escape_state;
+            escape_state = 0u;
+            if (ch == '~') return state == 3u ? KEY_INSERT : KEY_DELETE;
+            continue;
+        }
+        if (ch == 0x1b) { escape_state = 1u; suppress_lf = 0u; continue; }
+        if (ch == '\r') { suppress_lf = 1u; return '\n'; }
+        if (ch == '\n' && suppress_lf) { suppress_lf = 0u; continue; }
+        suppress_lf = 0u;
+        if (ch == 0x7f) return '\b';
+        if (ch > 0 && ch < 128) return ch;
+    }
+    return KEY_NONE;
 }

@@ -2,6 +2,8 @@
 #include "module.h"
 
 static const system_display_ops_t* active_display;
+static uint8_t boot_mirror = 1u;
+void display_end_boot_mirror(void) { boot_mirror = 0u; }
 
 int display_register(const system_display_ops_t* ops) {
     if (!ops || ops->abi != SYSTEM_DISPLAY_ABI ||
@@ -24,7 +26,7 @@ int display_has_driver(void) { return active_display != 0; }
 void display_device_putc(char c) { if (active_display) active_display->putc(c); }
 void display_putc(char c) {
     display_device_putc(c);
-    smod_serial_write(c);
+    if (boot_mirror) smod_serial_write(c);
 }
 void display_puts(const char* s) {
     if (!s) return;
