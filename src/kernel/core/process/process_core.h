@@ -9,7 +9,7 @@
 #undef SYSTEM1_TASK_KERNEL
 
 #if defined(SYSTEM1_FLOPPY_BOOT)
-#define PROCESS_MAX 4u
+#define PROCESS_MAX 8u
 #else
 #define PROCESS_MAX SYSTEM1_TASK_CAP
 #endif

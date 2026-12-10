@@ -68,18 +68,17 @@ static void bootstrap_copy_string(char* dst, uint32_t cap, const char* src) {
     dst[i] = '\0';
 }
 
-static int bootstrap_load_shell_path(char* out, uint32_t cap) {
+static void bootstrap_load_shell_path(char* out, uint32_t cap) {
     char cfg[256];
     uint32_t size = 0u;
     uint32_t i = 0u;
-    int serial = 0;
     const char* fallback = "/bin/sh.prg";
 
     bootstrap_copy_string(out, cap, fallback);
 
     if (fs_core_read_file("/etc/kernel.cfg", cfg, sizeof(cfg) - 1u, &size) != FS_OK) {
         klog_info("bootstrap", "Configuration unavailable; using defaults");
-        return 0;
+        return;
     }
     cfg[size] = '\0';
 
@@ -100,60 +99,17 @@ static int bootstrap_load_shell_path(char* out, uint32_t cap) {
             out[p] = '\0';
             if (p == 0u) bootstrap_copy_string(out, cap, fallback);
         }
-#if defined(SYSTEM1_FLOPPY_BOOT)
-        if (end - start == 13u &&
-            cfg[start] == 'c' && cfg[start + 1u] == 'o' &&
-            cfg[start + 2u] == 'n' && cfg[start + 3u] == 's' &&
-            cfg[start + 4u] == 'o' && cfg[start + 5u] == 'l' &&
-            cfg[start + 6u] == 'e' && cfg[start + 7u] == '=' &&
-            cfg[start + 8u] == 't' && cfg[start + 9u] == 't' &&
-            cfg[start + 10u] == 'y' && cfg[start + 11u] == 'S' &&
-            cfg[start + 12u] == '0') serial = 1;
-#endif
     }
-    return serial;
 }
 
-#if defined(SYSTEM1_FLOPPY_BOOT)
-/* Preserve recovery console descriptors; redirect only the synchronous shell
- * and its descendants. No second process is claimed in the 1 MiB profile. */
-static int bootstrap_serial_shell(const char* path, char* argv[], int* status) {
-    int saved[3] = {-1, -1, -1};
-    int i, fd = -1, success = 0;
-    char* env[] = {"TTY=ttyS0", 0};
-    if (!smod_serial_rx_available()) return 0;
-    for (i = 0; i < 3; ++i) {
-        saved[i] = posix_dup(i);
-        if (saved[i] < 0) goto restore;
-    }
-    fd = posix_open("/dev/ttyS0", FS_O_RDWR);
-    if (fd < 0) goto restore;
-    for (i = 0; i < 3; ++i)
-        if (posix_dup2(fd, i) < 0) goto restore;
-    klog_info("bootstrap", "MSh on ttyS0; VGA recovery console after exit");
-    (void)posix_write(1, "System/1 serial console\n", 24u);
-    *status = posix_execve(path, argv, env);
-    success = *status >= 0;
-restore:
-    for (i = 0; i < 3; ++i) {
-        if (saved[i] >= 0) {
-            (void)posix_dup2(saved[i], i);
-            (void)posix_close(saved[i]);
-        }
-    }
-    if (fd >= 0) (void)posix_close(fd);
-    return success;
-}
-#endif
 
 int bootstrap_start_shell(void) {
     char shell_path[FS_PATH_CAP];
     char* argv[2];
     int rc;
-    int serial;
 
     klog_info("bootstrap", "Reading /etc/kernel.cfg");
-    serial = bootstrap_load_shell_path(shell_path, FS_PATH_CAP);
+    bootstrap_load_shell_path(shell_path, FS_PATH_CAP);
     display_end_boot_mirror();
     argv[0] = shell_path;
     argv[1] = 0;
@@ -161,23 +117,12 @@ int bootstrap_start_shell(void) {
     klog_info("bootstrap", "Starting configured userspace shell");
     /* Boot diagnostics use colors; normal userspace starts with white text. */
     tty_set_color(TTY_WHITE);
-#if defined(SYSTEM1_FLOPPY_BOOT)
-    if (serial) {
-        if (bootstrap_serial_shell(shell_path, argv, &rc)) {
-            klog_info("bootstrap", "Serial shell exited; using Kernel Shell");
-            return rc;
-        }
-        klog_info("bootstrap", "Serial shell unavailable; using tty1");
-    }
-#else
-    (void)serial;
     if (devfs_lookup("tty1") >= 0 && smod_serial_rx_available()) {
         char* serial_env[] = {"TTY=ttyS0", 0};
         int serial_pid = usermode_spawn(shell_path, argv, serial_env, "/dev/ttyS0");
         if (serial_pid < 0) klog_info("bootstrap", "Serial shell unavailable");
         else klog_info("bootstrap", "Independent COM1 shell scheduled");
     }
-#endif
     rc = posix_execve(shell_path, argv, 0);
     if (rc < 0) {
         tty_puts("bootstrap: shell exec failure errno=");

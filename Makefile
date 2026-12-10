@@ -6,8 +6,7 @@ X64_CC       ?= $(shell command -v x86_64-elf-gcc 2>/dev/null || command -v x86_
 X64_LD       ?= $(shell command -v x86_64-elf-ld 2>/dev/null || command -v x86_64-linux-gnu-ld 2>/dev/null || command -v ld 2>/dev/null)
 QEMU32       ?= qemu-system-i386 -m 32M
 QEMU64       ?= qemu-system-x86_64 -m 64M
-QEMUFLP      ?= qemu-system-i386 -m 1M -serial stdio
-FLOPPY_CONSOLE ?=
+QEMUFLP      ?= qemu-system-i386 -m 4M -serial stdio
 
 BUILD_DIR := build
 BUILD_OBJ := $(BUILD_DIR)/obj
@@ -40,10 +39,10 @@ ENTRY64_SRC  := $(KDIR_X64)/entry.S
 ENTRYFLP_SRC := $(KDIR_FLP)/entry.S
 ISR32_SRC    := $(KDIR_I386)/isr.S
 ISR64_SRC    := $(KDIR_X64)/isr.S
-ISRFLP_SRC   := $(KDIR_FLP)/isr.S
+ISRFLP_SRC   := $(ISR32_SRC)
 USERMODE32_SRC  := $(KDIR_I386)/usermode.S
 USERMODE64_SRC  := $(KDIR_X64)/usermode.S
-USERMODEFLP_SRC := $(KDIR_FLP)/usermode.S
+USERMODEFLP_SRC := $(USERMODE32_SRC)
 LDS32        := tools/linker/linker.i386.ld
 LDS64        := tools/linker/linker.x86_64.ld
 LDSFLP       := tools/linker/linker.floppy.i386.ld
@@ -86,7 +85,7 @@ endef
 
 I386_MODULE_SRCS := $(call module_all_srcs,$(KDIR_I386)) $(PC_DRIVER_SRCS) $(X86_ARCH_SRCS)
 X64_MODULE_SRCS := $(call module_all_srcs,$(KDIR_X64)) $(PC_DRIVER_SRCS) $(X86_ARCH_SRCS)
-FLP_MODULE_SRCS := $(call module_all_srcs,$(KDIR_FLP)) $(PC_DRIVER_SRCS) $(X86_ARCH_SRCS)
+FLP_MODULE_SRCS := $(filter-out $(KDIR_FLP)/modules/usermode/usermode.c,$(call module_all_srcs,$(KDIR_FLP))) $(KDIR_I386)/modules/usermode/usermode.c $(PC_DRIVER_SRCS) $(X86_ARCH_SRCS)
 
 I386_MODULE_OBJS := $(patsubst %.c,$(BUILD_OBJ)/i386/%.o,$(I386_MODULE_SRCS))
 X64_MODULE_OBJS  := $(patsubst %.c,$(BUILD_OBJ)/x86_64/%.o,$(X64_MODULE_SRCS))
@@ -141,7 +140,7 @@ help:
 	@echo "  run-32            Run i386 ISO in QEMU"
 	@echo "  run-64            Run x86_64 ISO in QEMU"
 	@echo "  run-img-32        Run floppy image in QEMU"
-	@echo "  run-img-32-serial Run floppy image with MSh on COM1"
+
 	@echo "  modules-32      Build i386 module objects"
 	@echo "  modules-64    Build x86_64 module objects"
 	@echo "  modules-img-32 Build i386-floppy module objects"
@@ -166,7 +165,7 @@ $(BUILD_OBJ)/x86_64/%.o: %.c | $(BUILD_OBJ)
 
 $(BUILD_OBJ)/i386-floppy/%.o: %.c | $(BUILD_OBJ)
 	mkdir -p $(dir $@)
-	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -mno-sse -mno-mmx -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
 modules-32: $(I386_MODULE_OBJS)
 
@@ -205,19 +204,19 @@ $(BUILD_OBJ)/kernel_x64.o: $(KDIR_X64)/kernel.c | $(BUILD_OBJ)
 	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -mgeneral-regs-only -c $< -o $@
 
 $(BUILD_OBJ)/entry_floppy_i386.o: $(ENTRYFLP_SRC) | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -mno-sse -mno-mmx -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
 $(BUILD_OBJ)/isr_floppy_i386.o: $(ISRFLP_SRC) | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -mno-sse -mno-mmx -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
 $(BUILD_OBJ)/floppy_early_smod.o: $(KDIR_FLP)/early_smod.S $(SMOD_I386_FILES) | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -mno-sse -mno-mmx -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
 $(BUILD_OBJ)/kernel_i386_floppy.o: $(KDIR_FLP)/kernel.c | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -mno-sse -mno-mmx -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
 $(BUILD_OBJ)/usermode_floppy_i386.o: $(USERMODEFLP_SRC) | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -mno-sse -mno-mmx -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
 $(KERNEL32_ELF): $(LDS32) $(BUILD_OBJ)/mb2_32.o $(BUILD_OBJ)/entry_i386.o $(BUILD_OBJ)/isr_i386.o $(BUILD_OBJ)/usermode_i386.o $(BUILD_OBJ)/kernel_i386.o $(I386_MODULE_OBJS) | $(I386_OUT_DIR)
 	$(I386_LD) -m elf_i386 -T $(LDS32) -o $@ \
@@ -245,7 +244,7 @@ $(ISO64): user-programs $(SMOD_X64_FILES) $(KERNEL64_ELF) tools/mkiso-x86_64.sh 
 
 $(IMG32): user-programs $(SMOD_I386_FILES) $(KERNELFLP_ELF) tools/mkimg-32.sh src/boot/simple32/stage1.asm src/boot/simple32/stage2.asm | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkimg-32.sh
-	SMOD_MODULES='$(SMOD_DRIVERS)' FLOPPY_CONSOLE='$(FLOPPY_CONSOLE)' ./tools/mkimg-32.sh
+	SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkimg-32.sh
 
 iso-32: $(ISO32)
 
@@ -269,10 +268,6 @@ run-x86_64: $(ISO64)
 run-img-32: $(IMG32)
 	$(QEMUFLP) -fda $(IMG32)
 
-
-.PHONY: run-img-32-serial
-run-img-32-serial: FLOPPY_CONSOLE=ttyS0
-run-img-32-serial: run-img-32
 
 clean:
 	rm -rf $(BUILD_DIR)

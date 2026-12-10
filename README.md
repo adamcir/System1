@@ -2,7 +2,7 @@
 
 System/1 is a small educational operating system written mainly in C and assembly. It uses a custom kernel, its own SPRG executable format, and the System Multi Utils userspace with MultiShell (MSh) and AdaText.
 
-The main working target is i386, including a low-memory 1 MiB floppy profile. An x86-64 kernel target is also built. FAT12 is used for writable floppy media and ISO9660 for CD images. QEMU is the recommended environment for testing.
+The main working target is i386, including a compact floppy profile (4 MiB RAM by default). An x86-64 kernel target is also built. FAT12 is used for writable floppy media and ISO9660 for CD images. QEMU is the recommended environment for testing.
 
 ## Requirements on x86_64 Hosts
 
@@ -119,7 +119,7 @@ The x86-64 target builds native 64-bit SMU and runs SPRG v1 programs in long-mod
 make run-img-32
 ```
 
-The floppy target keeps the 1 MiB low-memory profile and uses a writable FAT12 root filesystem.
+The floppy target uses a writable FAT12 root filesystem. The normal `make run-img-32` command starts independent VGA and COM1 shell sessions with 4 MiB RAM by default. The older 1 MiB single-shell configuration is no longer supported for userspace.
 
 ---
 *System/1 - by Adam Cir (Adava), Adava Software / Adava Development in 2026. The OS is under license GPLv3.*

@@ -304,7 +304,7 @@ void paging_task_map(uintptr_t backing) {
 }
 #endif
 
-#if !defined(__x86_64__) && !defined(SYSTEM1_FLOPPY_BOOT)
+#if !defined(__x86_64__)
 void paging_task_map(uintptr_t backing) {
     uintptr_t va;
     g_pd[0] |= 4u;

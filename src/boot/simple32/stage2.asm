@@ -191,6 +191,17 @@ kernel_found:
 
 done_loading:
     call floppy_motor_off
+    ; BIOS extended memory in KiB above 1 MiB.
+    push ds
+    mov ah, 0x88
+    int 0x15
+    pop ds
+    jc .no_extended
+    mov [extended_kib], ax
+    jmp .have_extended
+.no_extended:
+    mov word [extended_kib], 0
+.have_extended:
 
     ; Do not mirror the 1.44 MB floppy into RAM. The loader keeps only
     ; boot/FAT/root metadata in low memory; the kernel streams other sectors
@@ -239,6 +250,10 @@ done_loading:
     ; Member 11: floppy_image_addr
     ; Zero means there is intentionally no full-disk RAM mirror.
     xor eax, eax
+    stosd
+
+    ; Member 12: extended memory size in KiB.
+    mov ax, [extended_kib]
     stosd
 
     call enter_protected_mode
@@ -402,6 +417,7 @@ data_lba         dw 0
 current_cluster  dw 0
 load_segment     dw 0
 kernel_size      dd 0
+extended_kib     dw 0
 
 msg_not_found db 'boot/kernel.bin not found', 0
 msg_badfs     db 'FAT12 expected', 0

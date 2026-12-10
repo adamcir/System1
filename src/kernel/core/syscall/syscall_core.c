@@ -5,7 +5,6 @@
 #include "interrupts.h"
 #include "usermode.h"
 
-#if !defined(SYSTEM1_FLOPPY_BOOT)
 /* The current private SPRG window is the only user-accessible mapping.
  * Never dereference a caller-provided kernel address in a system call.
  */
@@ -54,7 +53,6 @@ static int user_args_valid(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2) {
         default: return 1;
     }
 }
-#endif
 
 void syscall_core_init(void) {
     /* process_init() is performed once by bootstrap before syscall init. */
@@ -63,9 +61,7 @@ void syscall_core_init(void) {
 
 int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     (void)a3;
-#if !defined(SYSTEM1_FLOPPY_BOOT)
     if (!user_args_valid(nr, a0, a1, a2)) return -POSIX_EINVAL;
-#endif
     if (nr == SYS_TASK_LIST) {
         if (!a1 || a1 > SYSTEM1_TASK_CAP) return -POSIX_EINVAL;
         if (a1 > PROCESS_MAX) a1 = PROCESS_MAX;
@@ -74,16 +70,12 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
         return process_core_snapshot((system1_task_info_t*)(uintptr_t)a0, a1);
     }
     if (nr == SYS_TASK_TICKS) return (int)(uint32_t)timer_ticks_get();
-#if !defined(SYSTEM1_FLOPPY_BOOT)
     if (nr == SYS_TASK_KILL) return usermode_kill(a0);
     if (nr == SYS_TASK_PRIORITY) return usermode_set_priority(a0, a1);
     if (nr == SYS_TASK_SPAWN)
         return usermode_spawn((const char*)(uintptr_t)a0,
                               (char* const*)(uintptr_t)a1, (char* const*)(uintptr_t)a2, 0);
     if (nr == SYS_TASK_YIELD) { usermode_pause(); return 0; }
-#else
-    if (nr >= SYS_TASK_KILL && nr <= SYS_TASK_YIELD) return -POSIX_ENOSYS;
-#endif
 
     if (nr == SYS_READ) {
         return posix_read((int)a0, (void*)(uintptr_t)a1, a2);

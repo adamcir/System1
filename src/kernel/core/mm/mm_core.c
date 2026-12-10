@@ -8,7 +8,7 @@
 #define MM_PAGE_SIZE 4096u
 #define MM_LOW_MEMORY_LIMIT 0x00100000u
 #if defined(SYSTEM1_FLOPPY_BOOT)
-#define MM_MAX_PAGES (0x00100000u / MM_PAGE_SIZE)
+#define MM_MAX_PAGES (0x00400000u / MM_PAGE_SIZE)
 #else
 #define MM_MAX_PAGES (0x04000000u / MM_PAGE_SIZE)
 #endif
@@ -402,7 +402,17 @@ int mm_core_init(uint32_t boot_magic, uint32_t boot_info_ptr) {
     mm_clear_pages();
     if (boot_magic == MM_MB2_BOOTLOADER_MAGIC && boot_info_ptr != 0u) {
         mm_mark_mb2_usable(boot_info_ptr);
-    } else if (boot_magic != MM_FLOPPY_MAGIC) {
+    } else if (boot_magic == MM_FLOPPY_MAGIC) {
+#if defined(SYSTEM1_FLOPPY_BOOT)
+        if (boot_info_ptr) {
+            uint32_t kib = ((const uint32_t*)(uintptr_t)boot_info_ptr)[11];
+            uint32_t limit = (uint32_t)paging_identity_limit();
+            if (kib > (limit - MM_LOW_MEMORY_LIMIT) / 1024u)
+                kib = (limit - MM_LOW_MEMORY_LIMIT) / 1024u;
+            mm_mark_range_free(MM_LOW_MEMORY_LIMIT, MM_LOW_MEMORY_LIMIT + kib * 1024u);
+        }
+#endif
+    } else {
         mm_mark_range_free(MM_LOW_MEMORY_LIMIT, (uint32_t)paging_identity_limit());
     }
     mm_reserve_common(boot_magic, boot_info_ptr);

@@ -282,11 +282,7 @@ static int fd_serial_readline(char* out, uint32_t cap) {
     for (;;) {
         int k = input_take_serial_key();
         if (k == KEY_NONE) {
-#if !defined(SYSTEM1_FLOPPY_BOOT)
             usermode_pause();
-#else
-            platform_cpu_idle();
-#endif
             continue;
         }
         if (k == '\n' || k == 3) {
@@ -560,11 +556,7 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
             else { input_poll(); key = input_take_key(); }
             if (key == KEY_NONE) {
                 if (request == 0x5306u) return KEY_NONE;
-#if !defined(SYSTEM1_FLOPPY_BOOT)
                 usermode_pause();
-#else
-                platform_cpu_idle();
-#endif
                 continue;
             }
             if (key == KEY_CTRL_ALT_DEL) {

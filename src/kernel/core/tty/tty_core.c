@@ -152,11 +152,7 @@ int tty_core_readline_ex(char* buf, uint32_t cap, const tty_readline_hooks_t* ho
         input_poll();
         key = input_take_key();
         if (key == KEY_NONE) {
-#if !defined(SYSTEM1_FLOPPY_BOOT)
             usermode_pause();
-#else
-            platform_cpu_idle();
-#endif
             continue;
         }
 

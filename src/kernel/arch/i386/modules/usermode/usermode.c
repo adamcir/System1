@@ -90,7 +90,8 @@ typedef struct {
 static gdt_entry_t g_usermode_gdt[6];
 static gdt_ptr_t g_usermode_gdt_ptr;
 static tss32_t g_usermode_tss;
-static uint8_t boot_kernel_stack[USERMODE_KERNEL_STACK_SIZE] __attribute__((aligned(16)));
+/* PID 1 uses the boot entry stack and never enters userspace. */
+static uint8_t boot_kernel_stack[4096] __attribute__((aligned(16)));
 static uint8_t g_initial_fx[512] __attribute__((aligned(16)));
 static task_t tasks[PROCESS_MAX];
 static task_t* running;
@@ -253,7 +254,7 @@ int usermode_init(void) {
 
     g_usermode_tss.ss0 = GDT_KERNEL_DATA;
     g_usermode_tss.esp0 = (uint32_t)(uintptr_t)
-        &boot_kernel_stack[USERMODE_KERNEL_STACK_SIZE];
+        &boot_kernel_stack[sizeof(boot_kernel_stack)];
     g_usermode_tss.iomap_base = (uint16_t)sizeof(g_usermode_tss);
 
     g_usermode_gdt_ptr.limit = (uint16_t)(sizeof(g_usermode_gdt) - 1u);
@@ -352,7 +353,9 @@ static int schedule_locked(void) {
     running = next;
     quantum = 0u;
     process_core_select(next->proc);
-    g_usermode_tss.esp0 = next->stack + USERMODE_KERNEL_STACK_SIZE;
+    g_usermode_tss.esp0 = next == &tasks[0] ?
+        (uintptr_t)&boot_kernel_stack[sizeof(boot_kernel_stack)] :
+        next->stack + USERMODE_KERNEL_STACK_SIZE;
     paging_task_map(task_memory(next));
     usermode_context_switch(&old->rsp, next->rsp, old->fx, next->fx);
     return 1;

@@ -138,11 +138,7 @@ int posix_nanosleep(const posix_timespec_t* req, posix_timespec_t* rem) {
 
     start = timer_ticks_get();
     while ((timer_ticks_get() - start) < ticks) {
-#if !defined(SYSTEM1_FLOPPY_BOOT)
         usermode_pause();
-#else
-        platform_cpu_idle();
-#endif
     }
 
     return 0;

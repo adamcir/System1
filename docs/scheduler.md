@@ -1,13 +1,13 @@
 # System/1 priority scheduler
 
-The native x86-64 and normal i386 ISO kernels schedule independent Ring 3 SPRG processes on one CPU. The 1 MiB i386-floppy profile retains synchronous execution and four process-table entries; process listing and tick accounting are available there, but asynchronous scheduling, kill and priority changes return ENOSYS.
+The x86-64 and both i386 profiles schedule independent Ring 3 SPRG processes on one CPU.
 
 ## Policy and context
 
 - PIT: 100 Hz, two-tick nominal user-mode quantum (20 ms).
 - Smooth weighted round-robin: priorities 0..31, default 15, weight priority+1.
   Equal-priority tasks rotate and lower-priority runnable tasks still get CPU time.
-- The ISO process table has 64 entries, including PID 1 (protected kernel context). The actual number of processes is limited by available contiguous physical pages.
+- The ISO process table has 64 entries and the floppy table has 8 entries, including PID 1 (protected kernel context). The actual number of processes is limited by available contiguous physical pages.
 - Each ISO user task allocates its own 252 KiB physical backing on demand for the existing
   SPRG v1 virtual window 0x60000..0x9efff, 16 KiB kernel stack, register context
   and floating-point state (FXSAVE on x86-64, legacy x87 save on i386). Allocated physical pages are released when the task is reaped, or when creation fails. The active low pages are remapped on each task switch.
@@ -42,7 +42,7 @@ instruction counter. ps includes ready, running, waiting and zombie states.
 
 ## Independent terminals
 
-When COM1 RX and the local VGA terminal are available, both ISO kernels' bootstrap launches
+When COM1 RX and the local VGA terminal are available, all profiles' bootstrap launches
 a separate instance of the configured shell bound to /dev/ttyS0, and a local
 instance using the normal VGA/PS2 standard streams. Each has its own process,
 memory, cwd and input/output descriptors. Boot messages still appear on both
@@ -63,21 +63,10 @@ The host scheduler-check tests the policy (weighted ratios, equal-priority
 rotation, exclusion of blocked tasks and empty run queue); a QEMU boot is still
 needed to validate context switching, paging, UART and syscall integration.
 
-## Low-memory floppy profile
+## Floppy boot and independent terminals
 
-The linker guard at 0x60000 is retained: kernel sections must not overwrite the fixed Ring 3 program and stack windows. Floppy objects are compiled with size optimization and section garbage collection; the unused ISO9660 driver is not referenced. The floppy page tables cover only the first 4 MiB, and the 1 MiB memory profile does not advertise nonexistent extended RAM as allocatable. The boot entry clears BSS explicitly and the filesystem copies the boot information record before the shell stack can overwrite its original address. The kernel still uses FAT12 and the embedded early SMOD modules. Rebuild all objects after these changes.
+The standard command is `make run-img-32`. QEMU defaults to 4 MiB RAM and `-serial stdio`: the VGA window runs the local MSh while the host terminal runs a separate MSh on COM1. There is no separate serial boot target or console-selection setting.
 
-```sh
-make clean
-make run-img-32
-make run-32 QEMU32="qemu-system-i386 -m 32M -serial stdio"
-make run-64 QEMU64="qemu-system-x86_64 -m 64M -serial stdio"
-```
+The image remains a 1.44 MB FAT12 floppy. The kernel still links below 0x60000 and its paging tables cover the first 4 MiB. The BIOS extended-memory size is passed by stage2 and the allocator uses only reported memory above 1 MiB. The floppy profile has eight process slots (including PID 1); a 1 MiB-only machine no longer has enough memory to start userspace with this scheduler and falls back to KSh. The previous single-shell 1 MiB profile is not retained in this build. The same scheduler and 32-bit context switch as the ISO profile are used. FDC I/O remains synchronous and can briefly delay both terminals. Boot messages are mirrored until shell startup; shell I/O is not mirrored.
 
-On the two ISO builds test multiple background jobs with spawn, inspect with ps/top and change priorities or kill from the other terminal. The floppy profile is intentionally not an asynchronous multitasking build.
-
-### Serial console on the 1 MiB floppy image
-
-The low-memory build has one synchronous shell, not two simultaneous MSh processes. Run `make run-img-32-serial` to select COM1 and attach it to the host terminal (default QEMUFLP now includes `-serial stdio`). Normal `make run-img-32` selects VGA/PS2 by default; `console=ttyS0` in the floppy kernel configuration selects serial instead. The serial shell's standard descriptors target COM1, and its children inherit them. Boot diagnostics are still mirrored; on exit or failure the VGA recovery shell is restored. ISO builds retain their separate concurrent sessions.
-
-Floppy sector I/O now uses a 512-byte aligned DMA bounce buffer and bounded FDC sense retries. This avoids DMA boundary failures caused by changed kernel layout and prevents a missing sense result from triggering an enormous nested polling loop.
+Run `make clean && make run-img-32` after pulling. Check `ps` from both terminals, then change their working directories independently and run a command on each. Test `spawn sleep 60`, `top` and `killall sleep`. QEMU integration requires runtime testing.

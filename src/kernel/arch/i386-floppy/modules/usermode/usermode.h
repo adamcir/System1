@@ -1,8 +1,5 @@
 #ifndef SYSTEM1_I386_FLOPPY_USERMODE_H
 #define SYSTEM1_I386_FLOPPY_USERMODE_H
-
-int usermode_init(void);
-int usermode_exec(const char* path, char* const argv[], char* const envp[]);
-void usermode_exit(int status) __attribute__((noreturn));
-
+/* The floppy and ISO profiles share the i386 scheduler ABI. */
+#include "../../../i386/modules/usermode/usermode.h"
 #endif
