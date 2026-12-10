@@ -7,7 +7,11 @@
 #define MM_FLOPPY_MAGIC 0x53314D47u
 #define MM_PAGE_SIZE 4096u
 #define MM_LOW_MEMORY_LIMIT 0x00100000u
+#if defined(SYSTEM1_FLOPPY_BOOT)
+#define MM_MAX_PAGES (0x00100000u / MM_PAGE_SIZE)
+#else
 #define MM_MAX_PAGES (0x04000000u / MM_PAGE_SIZE)
+#endif
 
 typedef struct {
     uint32_t total_size;
@@ -240,13 +244,13 @@ static void mm_reserve_common(uint32_t boot_magic, uint32_t boot_info_ptr) {
     }
 }
 
-static void* mm_alloc_pages(uint32_t count) {
+void* mm_core_alloc_pages(uint32_t count) {
     uint32_t run = 0u;
     uint32_t start = 0u;
     uint32_t i;
     uint32_t j;
 
-    if (count == 0u) {
+    if (!g_initialized || count == 0u || count > MM_MAX_PAGES) {
         return 0;
     }
 
@@ -270,7 +274,7 @@ static void* mm_alloc_pages(uint32_t count) {
     return 0;
 }
 
-static void mm_free_pages(void* ptr, uint32_t count) {
+void mm_core_free_pages(void* ptr, uint32_t count) {
     uintptr_t addr = (uintptr_t)ptr;
     uint32_t page;
     uint32_t i;
@@ -359,7 +363,7 @@ static void mm_coalesce_block(heap_block_t* block) {
 static heap_block_t* mm_grow_heap(uint32_t size) {
     uint32_t total = size + (uint32_t)sizeof(heap_block_t);
     uint32_t pages = (total + MM_PAGE_SIZE - 1u) / MM_PAGE_SIZE;
-    heap_block_t* block = (heap_block_t*)mm_alloc_pages(pages);
+    heap_block_t* block = (heap_block_t*)mm_core_alloc_pages(pages);
 
     if (block == 0) {
         return 0;
@@ -398,7 +402,7 @@ int mm_core_init(uint32_t boot_magic, uint32_t boot_info_ptr) {
     mm_clear_pages();
     if (boot_magic == MM_MB2_BOOTLOADER_MAGIC && boot_info_ptr != 0u) {
         mm_mark_mb2_usable(boot_info_ptr);
-    } else {
+    } else if (boot_magic != MM_FLOPPY_MAGIC) {
         mm_mark_range_free(MM_LOW_MEMORY_LIMIT, (uint32_t)paging_identity_limit());
     }
     mm_reserve_common(boot_magic, boot_info_ptr);
@@ -449,7 +453,7 @@ void* mm_core_alloc_page(void) {
         return 0;
     }
 
-    return mm_alloc_pages(1u);
+    return mm_core_alloc_pages(1u);
 }
 
 void mm_core_free_page(void* page) {
@@ -457,7 +461,7 @@ void mm_core_free_page(void* page) {
         return;
     }
 
-    mm_free_pages(page, 1u);
+    mm_core_free_pages(page, 1u);
 }
 
 void mm_core_get_stats(mm_stats_t* out) {

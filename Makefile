@@ -154,7 +154,7 @@ $(BUILD_OBJ) $(IMAGE_OUT_DIR) $(I386_OUT_DIR) $(X64_OUT_DIR) $(FLP_OUT_DIR):
 
 $(BUILD_OBJ)/i386/%.o: %.c | $(BUILD_OBJ)
 	mkdir -p $(dir $@)
-	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -fno-pie -mno-sse -mno-mmx -c $< -o $@
 
 $(BUILD_OBJ)/x86_64/%.o: %.c | $(BUILD_OBJ)
 	mkdir -p $(dir $@)
@@ -162,7 +162,7 @@ $(BUILD_OBJ)/x86_64/%.o: %.c | $(BUILD_OBJ)
 
 $(BUILD_OBJ)/i386-floppy/%.o: %.c | $(BUILD_OBJ)
 	mkdir -p $(dir $@)
-	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
 modules-32: $(I386_MODULE_OBJS)
 
@@ -171,22 +171,22 @@ modules-64: $(X64_MODULE_OBJS)
 modules-img-32: $(FLP_MODULE_OBJS)
 
 $(BUILD_OBJ)/mb2_32.o: $(MB2_SRC) | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -fno-pie -mno-sse -mno-mmx -c $< -o $@
 
 $(BUILD_OBJ)/entry_i386.o: $(ENTRY32_SRC) | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -fno-pie -mno-sse -mno-mmx -c $< -o $@
 
 $(BUILD_OBJ)/isr_i386.o: $(ISR32_SRC) | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -fno-pie -mno-sse -mno-mmx -c $< -o $@
 
 $(BUILD_OBJ)/kernel_i386.o: $(KDIR_I386)/kernel.c | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -fno-pie -mno-sse -mno-mmx -c $< -o $@
 
 $(BUILD_OBJ)/usermode_x64.o: $(USERMODE64_SRC) | $(BUILD_OBJ)
 	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -mgeneral-regs-only -c $< -o $@
 
 $(BUILD_OBJ)/usermode_i386.o: $(USERMODE32_SRC) | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -fno-pie -mno-sse -mno-mmx -c $< -o $@
 
 $(BUILD_OBJ)/mb2_64.o: $(MB2_SRC) | $(BUILD_OBJ)
 	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -mgeneral-regs-only -c $< -o $@
@@ -201,19 +201,19 @@ $(BUILD_OBJ)/kernel_x64.o: $(KDIR_X64)/kernel.c | $(BUILD_OBJ)
 	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -mgeneral-regs-only -c $< -o $@
 
 $(BUILD_OBJ)/entry_floppy_i386.o: $(ENTRYFLP_SRC) | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
 $(BUILD_OBJ)/isr_floppy_i386.o: $(ISRFLP_SRC) | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
 $(BUILD_OBJ)/floppy_early_smod.o: $(KDIR_FLP)/early_smod.S $(SMOD_I386_FILES) | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
 $(BUILD_OBJ)/kernel_i386_floppy.o: $(KDIR_FLP)/kernel.c | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
 $(BUILD_OBJ)/usermode_floppy_i386.o: $(USERMODEFLP_SRC) | $(BUILD_OBJ)
-	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -c $< -o $@
+	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
 $(KERNEL32_ELF): $(LDS32) $(BUILD_OBJ)/mb2_32.o $(BUILD_OBJ)/entry_i386.o $(BUILD_OBJ)/isr_i386.o $(BUILD_OBJ)/usermode_i386.o $(BUILD_OBJ)/kernel_i386.o $(I386_MODULE_OBJS) | $(I386_OUT_DIR)
 	$(I386_LD) -m elf_i386 -T $(LDS32) -o $@ \
@@ -224,7 +224,7 @@ $(KERNEL64_ELF): $(LDS64) $(BUILD_OBJ)/mb2_64.o $(BUILD_OBJ)/entry_x64.o $(BUILD
 		$(BUILD_OBJ)/mb2_64.o $(BUILD_OBJ)/entry_x64.o $(BUILD_OBJ)/isr_x64.o $(BUILD_OBJ)/usermode_x64.o $(BUILD_OBJ)/kernel_x64.o $(X64_MODULE_OBJS)
 
 $(KERNELFLP_ELF): $(LDSFLP) $(BUILD_OBJ)/entry_floppy_i386.o $(BUILD_OBJ)/isr_floppy_i386.o $(BUILD_OBJ)/usermode_floppy_i386.o $(BUILD_OBJ)/kernel_i386_floppy.o $(BUILD_OBJ)/floppy_early_smod.o $(FLP_MODULE_OBJS) | $(FLP_OUT_DIR)
-	$(I386_LD) -m elf_i386 -T $(LDSFLP) -o $@ \
+	$(I386_LD) -m elf_i386 --gc-sections -T $(LDSFLP) -o $@ \
 		$(BUILD_OBJ)/entry_floppy_i386.o $(BUILD_OBJ)/isr_floppy_i386.o $(BUILD_OBJ)/usermode_floppy_i386.o $(BUILD_OBJ)/kernel_i386_floppy.o $(BUILD_OBJ)/floppy_early_smod.o $(FLP_MODULE_OBJS)
 
 user-programs:

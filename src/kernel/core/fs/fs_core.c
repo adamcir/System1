@@ -56,6 +56,7 @@ typedef struct {
 } fs_mb2_module_tag_t;
 
 static block_device_t g_boot_floppy_device;
+static fs_floppy_boot_info_t g_boot_floppy_info_copy;
 static fs_floppy_boot_info_t* g_boot_floppy_info = 0;
 static block_device_t g_mb2_module_device;
 static uint32_t g_mb2_module_start = 0u;
@@ -257,7 +258,9 @@ static void fs_install_bootmedia_device(void) {
         return;
     }
 
-    g_boot_floppy_info = (fs_floppy_boot_info_t*)(uintptr_t)g_boot_info_ptr;
+    fs_copy_bytes((uint8_t*)&g_boot_floppy_info_copy,
+                  (const uint8_t*)(uintptr_t)g_boot_info_ptr, sizeof(g_boot_floppy_info_copy));
+    g_boot_floppy_info = &g_boot_floppy_info_copy;
     floppy_controller_reset();
     g_boot_floppy_device.sector_size = 512u;
     g_boot_floppy_device.sector_count = 2880u;
@@ -302,6 +305,7 @@ static int fs_probe_block_root(block_device_t* dev) {
         return rc;
     }
 
+#if !defined(SYSTEM1_FLOPPY_BOOT)
     rc = iso9660_core_mount(dev);
     if (rc == FS_OK) {
         rc = fs_mount_media_driver(iso9660_core_driver());
@@ -310,6 +314,7 @@ static int fs_probe_block_root(block_device_t* dev) {
         }
         return rc;
     }
+#endif
 
     return FS_ERR_NOT_FOUND;
 }

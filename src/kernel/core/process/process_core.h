@@ -8,7 +8,11 @@
 #include "system1/task.h"
 #undef SYSTEM1_TASK_KERNEL
 
+#if defined(SYSTEM1_FLOPPY_BOOT)
+#define PROCESS_MAX 4u
+#else
 #define PROCESS_MAX SYSTEM1_TASK_CAP
+#endif
 #define PROCESS_NAME_CAP 24u
 
 typedef enum {

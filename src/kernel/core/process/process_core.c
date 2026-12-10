@@ -42,6 +42,7 @@ void process_core_init(void) {
     uint32_t i;
     process_t* initial;
 
+    if (g_current_process) return;
     g_next_pid = 1u;
 
     for (i = 0u; i < PROCESS_MAX; ++i) {
@@ -135,6 +136,9 @@ process_t* process_core_spawn_exec(const char* path, uint32_t arch, uint32_t ent
             fd_core_table_init(&child->fd_table);
         }
         process_core_record_exec_image(child, path, arch, entry, segment_count, file_size);
+#if defined(SYSTEM1_FLOPPY_BOOT)
+        if (parent) parent->state = PROCESS_STATE_BLOCKED;
+#endif
         g_current_process = child;
         return child;
     }

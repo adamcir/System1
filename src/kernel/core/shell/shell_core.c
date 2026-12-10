@@ -12,7 +12,7 @@
 #define SHELL_LINE_CAP 256u
 #define SHELL_ARGV_MAX 16u
 #define SHELL_HISTORY_CAP 16u
-#define SHELL_LIST_CAP 32u
+#define SHELL_LIST_CAP 64u
 #define SHELL_CAT_BUF_CAP 4096u
 
 static const char* g_shell_commands[] = {

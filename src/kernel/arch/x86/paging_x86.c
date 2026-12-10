@@ -10,7 +10,13 @@
 #define FLOPPY_MAGIC 0x53314D47u
 
 #define PAGE_SIZE 4096u
+#if defined(SYSTEM1_FLOPPY_BOOT)
+#define PAGING_IDENTITY_LIMIT 0x00400000u
+#define X86_PT_COUNT 1u
+#else
 #define PAGING_IDENTITY_LIMIT 0x04000000u
+#define X86_PT_COUNT 16u
+#endif
 
 typedef struct {
     uint32_t total_size;
@@ -45,7 +51,7 @@ static uint64_t g_pd[512] __attribute__((aligned(PAGE_SIZE)));
 static uint64_t g_pt[32][512] __attribute__((aligned(PAGE_SIZE)));
 #else
 static uint32_t g_pd[1024] __attribute__((aligned(PAGE_SIZE)));
-static uint32_t g_pt[16][1024] __attribute__((aligned(PAGE_SIZE)));
+static uint32_t g_pt[X86_PT_COUNT][1024] __attribute__((aligned(PAGE_SIZE)));
 #endif
 
 static uint32_t align8(uint32_t value) {
@@ -165,7 +171,7 @@ static void build_identity_tables_x86(void) {
         g_pd[i] = 0u;
     }
 
-    for (i = 0; i < 16u; ++i) {
+    for (i = 0; i < X86_PT_COUNT; ++i) {
         uint32_t j;
         for (j = 0; j < 1024u; ++j) {
             g_pt[i][j] = (phys & 0xFFFFF000u) | 0x3u;
@@ -203,7 +209,7 @@ int paging_core_init(uint32_t boot_magic, uint32_t boot_info_ptr) {
     enable_paging_bit();
 
     g_paging_enabled = 1u;
-    klog_info("paging", "enabled (identity 64 MiB, 4 KiB pages)");
+    klog_info("paging", "enabled (identity, 4 KiB pages)");
     return 0;
 }
 
@@ -260,7 +266,7 @@ int paging_core_set_user_range(uintptr_t start, uintptr_t end, uint8_t writable)
         uint32_t pt_index = (uint32_t)((addr >> 12) & 0x3FFu);
         uint32_t entry;
 
-        if (pd_index >= 16u) {
+        if (pd_index >= X86_PT_COUNT) {
             return -1;
         }
 
@@ -295,5 +301,17 @@ void paging_task_map(uintptr_t backing) {
         g_pt[0][va >> 12] = (uint64_t)phys | (backing ? 7ull : 3ull);
     }
     load_cr3_ptr((uintptr_t)&g_pml4[0]);
+}
+#endif
+
+#if !defined(__x86_64__) && !defined(SYSTEM1_FLOPPY_BOOT)
+void paging_task_map(uintptr_t backing) {
+    uintptr_t va;
+    g_pd[0] |= 4u;
+    for (va = 0x60000u; va < 0x9f000u; va += PAGE_SIZE) {
+        uintptr_t phys = backing ? backing + va - 0x60000u : va;
+        g_pt[0][va >> 12] = (uint32_t)phys | (backing ? 7u : 3u);
+    }
+    load_cr3_ptr((uintptr_t)&g_pd[0]);
 }
 #endif

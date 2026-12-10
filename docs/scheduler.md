@@ -1,19 +1,16 @@
 # System/1 priority scheduler
 
-The native x86-64 kernel schedules independent Ring 3 SPRG processes on one CPU.
-The i386 and i386-floppy kernels retain synchronous execution; process listing
-and tick accounting are available there but asynchronous scheduling, kill and
-priority changes return ENOSYS.
+The native x86-64 and normal i386 ISO kernels schedule independent Ring 3 SPRG processes on one CPU. The 1 MiB i386-floppy profile retains synchronous execution and four process-table entries; process listing and tick accounting are available there, but asynchronous scheduling, kill and priority changes return ENOSYS.
 
 ## Policy and context
 
 - PIT: 100 Hz, two-tick nominal user-mode quantum (20 ms).
 - Smooth weighted round-robin: priorities 0..31, default 15, weight priority+1.
   Equal-priority tasks rotate and lower-priority runnable tasks still get CPU time.
-- The process table has 16 entries, including PID 1 (protected kernel context).
-- Each x86-64 user task has its own 252 KiB physical backing for the existing
+- The ISO process table has 64 entries, including PID 1 (protected kernel context). The actual number of processes is limited by available contiguous physical pages.
+- Each ISO user task allocates its own 252 KiB physical backing on demand for the existing
   SPRG v1 virtual window 0x60000..0x9efff, 16 KiB kernel stack, register context
-  and FXSAVE state. The active low pages are remapped on each task switch.
+  and floating-point state (FXSAVE on x86-64, legacy x87 save on i386). Allocated physical pages are released when the task is reaped, or when creation fails. The active low pages are remapped on each task switch.
   The kernel identity mappings stay supervisor-only.
 - Preemption happens on timer return from Ring 3. Kernel operations are not
   arbitrarily preempted; terminal input and nanosleep explicitly yield.
@@ -45,7 +42,7 @@ instruction counter. ps includes ready, running, waiting and zombie states.
 
 ## Independent terminals
 
-When COM1 RX and the local VGA terminal are available, x86-64 bootstrap launches
+When COM1 RX and the local VGA terminal are available, both ISO kernels' bootstrap launches
 a separate instance of the configured shell bound to /dev/ttyS0, and a local
 instance using the normal VGA/PS2 standard streams. Each has its own process,
 memory, cwd and input/output descriptors. Boot messages still appear on both
@@ -65,3 +62,16 @@ Exit top with q. Verify a missing serial port does not prevent local startup.
 The host scheduler-check tests the policy (weighted ratios, equal-priority
 rotation, exclusion of blocked tasks and empty run queue); a QEMU boot is still
 needed to validate context switching, paging, UART and syscall integration.
+
+## Low-memory floppy profile
+
+The linker guard at 0x60000 is retained: kernel sections must not overwrite the fixed Ring 3 program and stack windows. Floppy objects are compiled with size optimization and section garbage collection; the unused ISO9660 driver is not referenced. The floppy page tables cover only the first 4 MiB, and the 1 MiB memory profile does not advertise nonexistent extended RAM as allocatable. The boot entry clears BSS explicitly and the filesystem copies the boot information record before the shell stack can overwrite its original address. The kernel still uses FAT12 and the embedded early SMOD modules. Rebuild all objects after these changes.
+
+```sh
+make clean
+make run-img-32
+make run-32 QEMU32="qemu-system-i386 -m 32M -serial stdio"
+make run-64 QEMU64="qemu-system-x86_64 -m 64M -serial stdio"
+```
+
+On the two ISO builds test multiple background jobs with spawn, inspect with ps/top and change priorities or kill from the other terminal. The floppy profile is intentionally not an asynchronous multitasking build.

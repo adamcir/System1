@@ -259,6 +259,8 @@ int usermode_exec(const char* path, char* const argv[], char* const envp[]) {
 
     if (image_fits_slot(&image, USERMODE_I386_PROGRAM_MIN,
                         USERMODE_I386_PROGRAM_MAX)) {
+        if (g_usermode_exec_depth != 0u &&
+            process_core_current()->entry_ip < USERMODE_I386_PROGRAM_MAX) return -POSIX_ENOSPC;
         program_min = USERMODE_I386_PROGRAM_MIN;
         program_max = USERMODE_I386_PROGRAM_MAX;
         stack_min = USERMODE_I386_STACK_MIN;

@@ -263,7 +263,7 @@ static unsigned common_prefix(char* best, const char* candidate, unsigned have) 
 
 static void complete_command(char* line, unsigned cap, unsigned* len,
                              unsigned* cursor, unsigned start) {
-    struct dirent entries[32];
+    struct dirent entries[64];
     char prefix[PATH_CAP];
     char best[PATH_CAP];
     char candidate[PATH_CAP];
@@ -288,7 +288,7 @@ static void complete_command(char* line, unsigned cap, unsigned* len,
         }
     }
 
-    n = getdents("/bin", entries, 32u);
+    n = getdents("/bin", entries, 64u);
     if (n > 0) {
         for (i = 0; i < n; ++i) {
             unsigned l;
@@ -311,7 +311,7 @@ static void complete_command(char* line, unsigned cap, unsigned* len,
 
 static void complete_path(char* line, unsigned cap, unsigned* len,
                           unsigned* cursor, unsigned start) {
-    struct dirent entries[32];
+    struct dirent entries[64];
     char token[PATH_CAP];
     char dir[PATH_CAP];
     char prefix[PATH_CAP];
@@ -351,7 +351,7 @@ static void complete_path(char* line, unsigned cap, unsigned* len,
         (void)u_copy(prefix, sizeof(prefix), token);
     }
 
-    n = getdents(dir, entries, 32u);
+    n = getdents(dir, entries, 64u);
     if (n <= 0) return;
 
     for (m = 0; m < n; ++m) {
@@ -625,7 +625,7 @@ static int wildcard_match(const char* pattern, const char* text) {
 }
 
 static int expand_one(const char* token, char** outv, unsigned* outc) {
-    struct dirent entries[32];
+    struct dirent entries[64];
     char dir[PATH_CAP];
     char base[PATH_CAP];
     const char* pattern = token;
@@ -651,7 +651,7 @@ static int expand_one(const char* token, char** outv, unsigned* outc) {
         base[0] = '\0';
     }
 
-    n = getdents(dir, entries, 32u);
+    n = getdents(dir, entries, 64u);
     if (n > 0) {
         for (m = 0; m < n && *outc < EXEC_ARG_CAP - 1u; ++m) {
             if (entries[m].d_name[0] == '.' && pattern[0] != '.') continue;

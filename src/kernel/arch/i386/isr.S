@@ -2,6 +2,8 @@
 .code32
 
 .extern interrupts_dispatch
+.extern usermode_timer_tick
+.extern usermode_fault
 
 .macro ISR_NOERR n
 .global isr\n
@@ -20,12 +22,38 @@ isr\n:
 
 isr_common:
     cld
+    push %ds
+    push %es
+    push %fs
+    push %gs
     pusha
-    movl 32(%esp), %eax
+    movw $0x10,%ax
+    movw %ax,%ds
+    movw %ax,%es
+    movw %ax,%fs
+    movw %ax,%gs
+    movl 48(%esp),%eax
+    cmpl $32,%eax
+    jae 1f
+    testb $3,60(%esp)
+    jz 1f
+    pushl %eax
+    call usermode_fault
+1:
     pushl %eax
     call interrupts_dispatch
-    addl $4, %esp
+    addl $4,%esp
+    cmpl $32,48(%esp)
+    jne 2f
+    testb $3,60(%esp)
+    jz 2f
+    call usermode_timer_tick
+2:
     popa
+    pop %gs
+    pop %fs
+    pop %es
+    pop %ds
     addl $8, %esp
     iret
 

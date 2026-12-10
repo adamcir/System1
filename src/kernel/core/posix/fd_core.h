@@ -5,7 +5,11 @@
 #include "types.h"
 
 #define POSIX_FD_CAP 32u
-#define POSIX_OFD_CAP 32u
+#if defined(SYSTEM1_FLOPPY_BOOT)
+#define POSIX_OFD_CAP 16u
+#else
+#define POSIX_OFD_CAP 128u
+#endif
 #define POSIX_STDIN_FILENO 0
 #define POSIX_STDOUT_FILENO 1
 #define POSIX_STDERR_FILENO 2

@@ -2,14 +2,21 @@
 .code32
 
 .extern syscall_dispatch
-.extern g_usermode_saved_esp
-.extern g_usermode_saved_eflags
 
 .global syscall_entry
 .type syscall_entry, @function
 syscall_entry:
     cld
+    push %ds
+    push %es
+    push %fs
+    push %gs
     pusha
+    movw $0x10,%ax
+    movw %ax,%ds
+    movw %ax,%es
+    movw %ax,%fs
+    movw %ax,%gs
 
     /*
      * int 0x80 enters through an interrupt gate, so IF is cleared by the CPU.
@@ -36,6 +43,10 @@ syscall_entry:
     cli
     movl %eax, 28(%esp)
     popa
+    pop %gs
+    pop %fs
+    pop %es
+    pop %ds
     iret
 
 .global usermode_i386_load_gdt
@@ -60,53 +71,49 @@ usermode_i386_load_tss:
     ltr %ax
     ret
 
-.global usermode_i386_enter
-.type usermode_i386_enter, @function
-usermode_i386_enter:
+.global usermode_context_switch
+.type usermode_context_switch,@function
+usermode_context_switch:
     pushl %ebp
     pushl %ebx
     pushl %esi
     pushl %edi
-
-    movl %esp, g_usermode_saved_esp
-    pushfl
-    popl %ecx
-    movl %ecx, g_usermode_saved_eflags
-
-    movl 20(%esp), %eax
-    movl 24(%esp), %edx
-
-    movw $0x23, %cx
-    movw %cx, %ds
-    movw %cx, %es
-    movw %cx, %fs
-    movw %cx, %gs
-
-    pushl $0x23
-    pushl %edx
-    pushl g_usermode_saved_eflags
-    orl $0x200, (%esp)
-    pushl $0x1B
-    pushl %eax
-    iret
-
-.global usermode_i386_return
-.type usermode_i386_return, @function
-usermode_i386_return:
-    movl 4(%esp), %eax
-    movl g_usermode_saved_esp, %esp
-
-    movw $0x10, %dx
-    movw %dx, %ds
-    movw %dx, %es
-    movw %dx, %fs
-    movw %dx, %gs
-
+    movl 20(%esp),%eax
+    movl 24(%esp),%ecx
+    movl 28(%esp),%edx
+    fnsave (%edx)
+    fwait
+    movl 32(%esp),%edx
+    movl %esp,(%eax)
+    movl %ecx,%esp
+    frstor (%edx)
     popl %edi
     popl %esi
     popl %ebx
     popl %ebp
-
-    pushl g_usermode_saved_eflags
-    popfl
     ret
+
+.global usermode_i386_enter
+.type usermode_i386_enter,@function
+usermode_i386_enter:
+    movl 4(%esp),%eax
+    movl 8(%esp),%edx
+    movw $0x23,%cx
+    movw %cx,%ds
+    movw %cx,%es
+    movw %cx,%fs
+    movw %cx,%gs
+    pushl $0x23
+    pushl %edx
+    pushl $0x202
+    pushl $0x1b
+    pushl %eax
+    xorl %eax,%eax
+    xorl %ebx,%ebx
+    xorl %ecx,%ecx
+    xorl %edx,%edx
+    xorl %esi,%esi
+    xorl %edi,%edi
+    xorl %ebp,%ebp
+    iret
+.section .note.GNU-stack,"",@progbits

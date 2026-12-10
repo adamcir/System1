@@ -2,7 +2,7 @@
 
 #define ISO9660_PVD_LBA 16u
 #define ISO9660_SECTOR_SIZE 2048u
-#define ISO9660_NAME_SLOTS 32u
+#define ISO9660_NAME_SLOTS 64u
 #define ISO9660_OPEN_FILE_CAP 16u
 
 typedef struct {

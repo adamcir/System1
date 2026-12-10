@@ -138,7 +138,7 @@ int posix_nanosleep(const posix_timespec_t* req, posix_timespec_t* rem) {
 
     start = timer_ticks_get();
     while ((timer_ticks_get() - start) < ticks) {
-#if defined(__x86_64__)
+#if !defined(SYSTEM1_FLOPPY_BOOT)
         usermode_pause();
 #else
         platform_cpu_idle();
@@ -204,7 +204,7 @@ int posix_readlink(const char* path, char* buffer, uint32_t cap) {
 }
 
 int posix_getdents(const char* path, system1_dirent_t* entries, uint32_t cap) {
-    fs_dirent_t kernel_entries[32];
+    fs_dirent_t kernel_entries[64];
     uint32_t count = 0u;
     uint32_t i;
     uint32_t j;
@@ -213,8 +213,8 @@ int posix_getdents(const char* path, system1_dirent_t* entries, uint32_t cap) {
     if (entries == 0 || cap == 0u) {
         return -POSIX_EINVAL;
     }
-    if (cap > 32u) {
-        cap = 32u;
+    if (cap > 64u) {
+        cap = 64u;
     }
 
     rc = fs_core_list_dir(path, kernel_entries, cap, &count);

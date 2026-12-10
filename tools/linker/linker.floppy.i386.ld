@@ -5,6 +5,7 @@ SECTIONS {
   __kernel_start = .;
 
   .text : {
+    KEEP(*(.text.entry))
     *(.text*)
   }
 
@@ -16,10 +17,13 @@ SECTIONS {
     *(.data*)
   }
 
-  .bss : {
+  .bss (NOLOAD) : {
+    __bss_start = .;
     *(.bss*)
     *(COMMON)
+    __bss_end = .;
   }
+  /DISCARD/ : { *(.eh_frame*) *(.note*) *(.comment*) }
   . = ALIGN(4096);
   __kernel_end = .;
 

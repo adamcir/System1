@@ -5,7 +5,7 @@
 #include "interrupts.h"
 #include "usermode.h"
 
-#if defined(__x86_64__)
+#if !defined(SYSTEM1_FLOPPY_BOOT)
 /* The current private SPRG window is the only user-accessible mapping.
  * Never dereference a caller-provided kernel address in a system call.
  */
@@ -39,7 +39,7 @@ static int user_args_valid(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2) {
             return user_path(a0) && user_span(a1, a2);
         case SYS_GETDENTS:
             return user_path(a0) && user_span(a1,
-                (a2 > 32u ? 32u : a2) * sizeof(system1_dirent_t));
+                (a2 > 64u ? 64u : a2) * sizeof(system1_dirent_t));
         case SYS_NANOSLEEP:
             return user_span(a0, sizeof(posix_timespec_t)) &&
                 (!a1 || user_span(a1, sizeof(posix_timespec_t)));
@@ -63,19 +63,18 @@ void syscall_core_init(void) {
 
 int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     (void)a3;
-#if defined(__x86_64__)
+#if !defined(SYSTEM1_FLOPPY_BOOT)
     if (!user_args_valid(nr, a0, a1, a2)) return -POSIX_EINVAL;
 #endif
     if (nr == SYS_TASK_LIST) {
-        if (!a1 || a1 > PROCESS_MAX) return -POSIX_EINVAL;
-#if defined(__x86_64__)
+        if (!a1 || a1 > SYSTEM1_TASK_CAP) return -POSIX_EINVAL;
+        if (a1 > PROCESS_MAX) a1 = PROCESS_MAX;
         if (a0 < 0x60000u || a0 > 0x9f000u - a1 * sizeof(system1_task_info_t))
             return -POSIX_EINVAL;
-#endif
         return process_core_snapshot((system1_task_info_t*)(uintptr_t)a0, a1);
     }
     if (nr == SYS_TASK_TICKS) return (int)(uint32_t)timer_ticks_get();
-#if defined(__x86_64__)
+#if !defined(SYSTEM1_FLOPPY_BOOT)
     if (nr == SYS_TASK_KILL) return usermode_kill(a0);
     if (nr == SYS_TASK_PRIORITY) return usermode_set_priority(a0, a1);
     if (nr == SYS_TASK_SPAWN)

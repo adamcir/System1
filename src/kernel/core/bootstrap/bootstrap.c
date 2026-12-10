@@ -115,7 +115,7 @@ int bootstrap_start_shell(void) {
     klog_info("bootstrap", "Starting configured userspace shell");
     /* Boot diagnostics use colors; normal userspace starts with white text. */
     tty_set_color(TTY_WHITE);
-#if defined(__x86_64__)
+#if !defined(SYSTEM1_FLOPPY_BOOT)
     if (devfs_lookup("tty1") >= 0 && smod_serial_rx_available()) {
         char* serial_env[] = {"TTY=ttyS0", 0};
         int serial_pid = usermode_spawn(shell_path, argv, serial_env, "/dev/ttyS0");

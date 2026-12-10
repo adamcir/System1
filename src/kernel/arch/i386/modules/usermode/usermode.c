@@ -1,20 +1,28 @@
 #include "usermode.h"
 #include "usermode_core.h"
-
 #include "paging.h"
 #include "posix_errno.h"
 #include "process_core.h"
+#include "scheduler_policy.h"
 #include "sprg.h"
 #include "types.h"
+#include "klog.h"
+#include "interrupts.h"
+#include "platform.h"
+#include "posix.h"
+#include "fs_core.h"
+#include "mm_core.h"
 
+/* Protected-mode i386 SPRG v1 userspace. */
 #define GDT_KERNEL_CODE 0x08u
 #define GDT_KERNEL_DATA 0x10u
-#define GDT_USER_CODE   0x1Bu
-#define GDT_USER_DATA   0x23u
-#define GDT_TSS         0x28u
-
-#define USERMODE_KERNEL_STACK_SIZE 4096u
-#define USERMODE_EXEC_DEPTH_MAX 2u
+#define GDT_USER_CODE 0x1Bu
+#define GDT_USER_DATA 0x23u
+#define GDT_TSS 0x28u
+#define USERMODE_KERNEL_STACK_SIZE 16384u
+#define TASK_USER_BASE 0x60000u
+#define TASK_USER_END  0x9f000u
+#define TASK_USER_SIZE (TASK_USER_END - TASK_USER_BASE)
 #define USERMODE_ARG_MAX 16u
 #define USERMODE_ENV_MAX 8u
 #define USERMODE_STRING_MAX 128u
@@ -65,25 +73,55 @@ typedef struct __attribute__((packed)) {
 
 extern void usermode_i386_load_gdt(const gdt_ptr_t* ptr);
 extern void usermode_i386_load_tss(uint32_t selector);
-extern int usermode_i386_enter(uint32_t entry, uint32_t user_stack);
-extern void usermode_i386_return(int status) __attribute__((noreturn));
+extern void usermode_i386_enter(uintptr_t entry, uintptr_t user_stack) __attribute__((noreturn));
+extern void usermode_context_switch(uintptr_t* old_rsp, uintptr_t new_rsp, void* old_fx, const void* new_fx);
+extern void paging_task_map(uintptr_t backing);
 
-uint32_t g_usermode_saved_esp;
-uint32_t g_usermode_saved_eflags;
+typedef struct {
+    process_t* proc;
+    uintptr_t rsp, backing, stack;
+    uint64_t wake;
+    uint32_t wait_pid;
+    int32_t credit;
+    uint8_t detached;
+    uint8_t fx[512] __attribute__((aligned(16)));
+} task_t;
 
 static gdt_entry_t g_usermode_gdt[6];
 static gdt_ptr_t g_usermode_gdt_ptr;
 static tss32_t g_usermode_tss;
-static uint8_t g_usermode_kernel_stacks[USERMODE_EXEC_DEPTH_MAX][USERMODE_KERNEL_STACK_SIZE]
-    __attribute__((aligned(16)));
-static uint32_t g_usermode_exec_depth;
+static uint8_t boot_kernel_stack[USERMODE_KERNEL_STACK_SIZE] __attribute__((aligned(16)));
+static uint8_t g_initial_fx[512] __attribute__((aligned(16)));
+static task_t tasks[PROCESS_MAX];
+static task_t* running;
+static uint32_t quantum;
+
+static uint32_t irq_save(void) {
+    uint32_t flags;
+    __asm__ volatile ("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
+    return flags;
+}
+static void irq_restore(uint32_t flags) {
+    if (flags & 0x200u) __asm__ volatile ("sti" : : : "memory");
+}
+static void idle_locked(void) {
+    process_t* p = process_core_current();
+    p->state = PROCESS_STATE_BLOCKED; /* idle time is not charged to PID 1 */
+    __asm__ volatile ("sti; hlt; cli" : : : "memory");
+    p->state = PROCESS_STATE_RUNNING;
+}
+static uintptr_t task_memory(task_t* t) {
+    return t->backing;
+}
+static void copy_bytes(void* dst, const void* src, uint32_t size) {
+    uint32_t i;
+    for (i = 0u; i < size; ++i) ((uint8_t*)dst)[i] = ((const uint8_t*)src)[i];
+}
 
 static void zero_bytes(void* ptr, uint32_t size) {
     uint8_t* out = (uint8_t*)ptr;
     uint32_t i;
-    for (i = 0u; i < size; ++i) {
-        out[i] = 0u;
-    }
+    for (i = 0u; i < size; ++i) out[i] = 0u;
 }
 
 static void gdt_set(uint32_t index, uint32_t base, uint32_t limit,
@@ -205,7 +243,7 @@ int usermode_init(void) {
 
     zero_bytes(g_usermode_gdt, (uint32_t)sizeof(g_usermode_gdt));
     zero_bytes(&g_usermode_tss, (uint32_t)sizeof(g_usermode_tss));
-    zero_bytes(g_usermode_kernel_stacks, (uint32_t)sizeof(g_usermode_kernel_stacks));
+    zero_bytes(boot_kernel_stack, sizeof(boot_kernel_stack));
 
     gdt_set(1u, 0u, 0xFFFFFu, 0x9Au, 0xCFu);
     gdt_set(2u, 0u, 0xFFFFFu, 0x92u, 0xCFu);
@@ -215,7 +253,7 @@ int usermode_init(void) {
 
     g_usermode_tss.ss0 = GDT_KERNEL_DATA;
     g_usermode_tss.esp0 = (uint32_t)(uintptr_t)
-        &g_usermode_kernel_stacks[0][USERMODE_KERNEL_STACK_SIZE];
+        &boot_kernel_stack[USERMODE_KERNEL_STACK_SIZE];
     g_usermode_tss.iomap_base = (uint16_t)sizeof(g_usermode_tss);
 
     g_usermode_gdt_ptr.limit = (uint16_t)(sizeof(g_usermode_gdt) - 1u);
@@ -224,99 +262,300 @@ int usermode_init(void) {
     usermode_i386_load_gdt(&g_usermode_gdt_ptr);
     usermode_i386_load_tss(GDT_TSS);
 
-    if (paging_set_user_range(USERMODE_I386_STACK_MIN,
-                              USERMODE_I386_STACK_TOP, 1u) != 0 ||
-        paging_set_user_range(USERMODE_I386_SHELL_STACK_MIN,
-                              USERMODE_I386_SHELL_STACK_TOP, 1u) != 0) {
-        return -1;
+    paging_task_map(0u);
+    /* 32-bit target preserves legacy x87 state; SMU uses no SSE/MMX. */
+    {
+        uint32_t cr0;
+        __asm__ volatile ("mov %%cr0,%0" : "=r"(cr0));
+        cr0 = (cr0 & ~12u) | 2u;
+        __asm__ volatile ("mov %0,%%cr0; fninit; fnsave %1; frstor %1" : : "r"(cr0), "m"(g_initial_fx) : "memory");
     }
-
-    g_usermode_exec_depth = 0u;
+    running = 0;
+    klog_info("scheduler", "Priority scheduler ready (i386, private SPRG windows)");
     return 0;
 }
 
-int usermode_exec(const char* path, char* const argv[], char* const envp[]) {
-    sprg_image_t image;
-    process_t* child;
-    uintptr_t program_min;
-    uintptr_t program_max;
-    uintptr_t stack_min;
-    uintptr_t stack_top;
-    uintptr_t initial_sp;
-    uint32_t old_saved_esp;
-    uint32_t old_saved_eflags;
-    uint32_t old_tss_esp0;
+
+static void scheduler_prepare(void) {
+    if (running) return;
+    tasks[0].proc = process_core_current();
+    tasks[0].stack = (uintptr_t)boot_kernel_stack;
+    running = &tasks[0];
+}
+
+static task_t* find_task(uint32_t pid) {
     uint32_t i;
-    int rc;
-    int status;
+    for (i = 0u; i < PROCESS_MAX; ++i)
+        if (tasks[i].proc && tasks[i].proc->pid == pid) return &tasks[i];
+    return 0;
+}
 
-    if (g_usermode_exec_depth >= USERMODE_EXEC_DEPTH_MAX) {
-        return -POSIX_ENOSPC;
-    }
+static void reap_task(task_t* t) {
+    process_core_reap(t->proc);
+    mm_core_free_pages((void*)t->backing, TASK_USER_SIZE / 4096u);
+    mm_core_free_pages((void*)t->stack, USERMODE_KERNEL_STACK_SIZE / 4096u);
+    zero_bytes(t, sizeof(*t));
+}
 
-    rc = sprg_validate_file(path, SPRG_ARCH_I386, &image);
-    if (rc != SPRG_OK) return sprg_error_to_posix(rc);
-
-    if (image_fits_slot(&image, USERMODE_I386_PROGRAM_MIN,
-                        USERMODE_I386_PROGRAM_MAX)) {
-        program_min = USERMODE_I386_PROGRAM_MIN;
-        program_max = USERMODE_I386_PROGRAM_MAX;
-        stack_min = USERMODE_I386_STACK_MIN;
-        stack_top = USERMODE_I386_STACK_TOP;
-    } else if (image_fits_slot(&image, USERMODE_I386_SHELL_PROGRAM_MIN,
-                               USERMODE_I386_SHELL_PROGRAM_MAX)) {
-        if (g_usermode_exec_depth != 0u) {
-            return -POSIX_ENOSPC;
-        }
-        program_min = USERMODE_I386_SHELL_PROGRAM_MIN;
-        program_max = USERMODE_I386_SHELL_PROGRAM_MAX;
-        stack_min = USERMODE_I386_SHELL_STACK_MIN;
-        stack_top = USERMODE_I386_SHELL_STACK_TOP;
-    } else {
-        return -POSIX_ENOEXEC;
-    }
-
-    rc = sprg_load_file(path, SPRG_ARCH_I386, program_min, program_max, &image);
-    if (rc != SPRG_OK) return sprg_error_to_posix(rc);
-
-    for (i = 0u; i < image.segment_count; ++i) {
-        const sprg_segment_t* seg = &image.segments[i];
-        uintptr_t end = (uintptr_t)seg->vaddr + (uintptr_t)seg->memsz;
-        uint8_t writable = (uint8_t)((seg->flags & SPRG_FLAG_W) != 0u);
-        if (paging_set_user_range((uintptr_t)seg->vaddr, end, writable) != 0) {
-            return -POSIX_EIO;
+static void finish_task(task_t* t, int status) {
+    uint32_t i;
+    task_t* parent = find_task(t->proc->ppid);
+    t->proc->exit_status = status;
+    t->proc->state = PROCESS_STATE_ZOMBIE;
+    t->wake = 0u;
+    t->wait_pid = 0u;
+    if (parent && parent->wait_pid == t->proc->pid)
+        parent->proc->state = PROCESS_STATE_RUNNABLE;
+    for (i = 1u; i < PROCESS_MAX; ++i) {
+        if (tasks[i].proc && tasks[i].proc->ppid == t->proc->pid) {
+            tasks[i].proc->ppid = 1u;
+            tasks[i].detached = 1u;
         }
     }
+}
 
-    rc = build_initial_stack(stack_min, stack_top, path, argv, envp, &initial_sp);
+/* Weighted round robin: accrue weight for each runnable task, select the
+ * highest credit, then charge the total runnable weight. Higher numeric
+ * priority buys more quanta without permanently starving lower priorities.
+ * Called only with interrupts disabled, from Ring 3 timer or safe waits.
+ */
+static int schedule_locked(void) {
+    task_t* old = running;
+    task_t* next = 0;
+    uint32_t i;
+    uint8_t ready[PROCESS_MAX];
+    uint32_t priority[PROCESS_MAX];
+    int32_t credit[PROCESS_MAX];
+    int pick;
+    uint64_t now = timer_ticks_get();
+    if (!old) return 0;
+    for (i = 1u; i < PROCESS_MAX; ++i) {
+        task_t* t = &tasks[i];
+        if (t != old && t->proc && t->detached &&
+            t->proc->state == PROCESS_STATE_ZOMBIE) reap_task(t);
+    }
+    if (old->proc->state == PROCESS_STATE_RUNNING)
+        old->proc->state = PROCESS_STATE_RUNNABLE;
+    for (i = 0u; i < PROCESS_MAX; ++i) {
+        task_t* t = &tasks[i];
+        if (t->proc && t->proc->state == PROCESS_STATE_BLOCKED &&
+            !t->wait_pid && t->wake <= now) t->proc->state = PROCESS_STATE_RUNNABLE;
+        ready[i] = t->proc && t->proc->state == PROCESS_STATE_RUNNABLE;
+        priority[i] = t->proc ? t->proc->priority : 0u;
+        credit[i] = t->credit;
+    }
+    pick = scheduler_pick(PROCESS_MAX, (uint32_t)(old - tasks), ready, priority, credit);
+    for (i = 0u; i < PROCESS_MAX; ++i) tasks[i].credit = credit[i];
+    next = pick < 0 ? &tasks[0] : &tasks[pick]; /* idle fallback */
+    next->proc->state = PROCESS_STATE_RUNNING;
+    if (next == old) return 0;
+    running = next;
+    quantum = 0u;
+    process_core_select(next->proc);
+    g_usermode_tss.esp0 = next->stack + USERMODE_KERNEL_STACK_SIZE;
+    paging_task_map(task_memory(next));
+    usermode_context_switch(&old->rsp, next->rsp, old->fx, next->fx);
+    return 1;
+}
+
+void usermode_timer_tick(void) {
+    if (running && ++quantum >= 2u) {
+        quantum = 0u;
+        (void)schedule_locked();
+    }
+}
+
+void usermode_pause(void) {
+    uint32_t flags;
+    if (!running) { platform_cpu_idle(); return; }
+    flags = irq_save();
+    running->wake = timer_ticks_get() + 1u;
+    running->proc->state = PROCESS_STATE_BLOCKED;
+    if (!schedule_locked()) idle_locked();
+    irq_restore(flags);
+}
+
+static void task_enter(void) {
+    usermode_i386_enter(running->proc->entry_ip, running->proc->user_sp);
+}
+
+static int user_pointer_ok(const void* ptr, uintptr_t size) {
+    uintptr_t p = (uintptr_t)ptr;
+    return p >= TASK_USER_BASE && size <= TASK_USER_SIZE && p <= TASK_USER_END - size;
+}
+
+static int copy_arg(char* dst, const char* src, uint32_t cap, int user) {
+    uint32_t i;
+    if (!src) return -POSIX_EINVAL;
+    for (i = 0u; i < cap; ++i) {
+        if (user && !user_pointer_ok(src + i, 1u)) return -POSIX_EINVAL;
+        dst[i] = src[i];
+        if (!dst[i]) return 0;
+    }
+    return -POSIX_E2BIG;
+}
+
+/* Copy all user pointers before changing the mapping. The old process's
+ * kernel stack stays identity-mapped while its user window is replaced. */
+static int task_launch(const char* path, char* const argv[], char* const envp[],
+                       const char* tty, uint8_t detached, task_t** out) {
+    char path_copy[FS_PATH_CAP];
+    char args[USERMODE_ARG_MAX][USERMODE_STRING_MAX];
+    char env[USERMODE_ENV_MAX][USERMODE_STRING_MAX];
+    char* av[USERMODE_ARG_MAX + 1u], *ev[USERMODE_ENV_MAX + 1u];
+    uint32_t i, ac = 0u, ec = 0u;
+    uintptr_t pmin, pmax, smin, stop, sp;
+    sprg_image_t image;
+    process_t* parent = process_core_current();
+    process_t* child;
+    task_t* t = 0;
+    uint32_t flags;
+    int rc, user = parent->pid != 1u;
+    if ((rc = copy_arg(path_copy, path, sizeof(path_copy), user)) < 0) return rc;
+    if (argv) {
+        for (;;) {
+            if (user && !user_pointer_ok(argv + ac, sizeof(*argv))) return -POSIX_EINVAL;
+            if (!argv[ac]) break;
+            if (ac >= USERMODE_ARG_MAX) return -POSIX_E2BIG;
+            if ((rc = copy_arg(args[ac], argv[ac], USERMODE_STRING_MAX, user)) < 0) return rc;
+            av[ac] = args[ac]; ++ac;
+        }
+    }
+    if (envp) {
+        for (;;) {
+            if (user && !user_pointer_ok(envp + ec, sizeof(*envp))) return -POSIX_EINVAL;
+            if (!envp[ec]) break;
+            if (ec >= USERMODE_ENV_MAX) return -POSIX_E2BIG;
+            if ((rc = copy_arg(env[ec], envp[ec], USERMODE_STRING_MAX, user)) < 0) return rc;
+            ev[ec] = env[ec]; ++ec;
+        }
+    }
+    av[ac] = 0; ev[ec] = 0;
+    flags = irq_save();
+    scheduler_prepare();
+    for (i = 1u; i < PROCESS_MAX; ++i) {
+        if (&tasks[i] != running && tasks[i].proc && tasks[i].detached &&
+            tasks[i].proc->state == PROCESS_STATE_ZOMBIE) reap_task(&tasks[i]);
+        if (!tasks[i].proc && !t) t = &tasks[i];
+    }
+    if (!t) { rc = -POSIX_ENOSPC; goto done; }
+    rc = sprg_validate_file(path_copy, SPRG_ARCH_I386, &image);
+    if (rc != SPRG_OK) { rc = sprg_error_to_posix(rc); goto done; }
+    if (image_fits_slot(&image, USERMODE_I386_PROGRAM_MIN, USERMODE_I386_PROGRAM_MAX)) {
+        pmin = USERMODE_I386_PROGRAM_MIN; pmax = USERMODE_I386_PROGRAM_MAX;
+        smin = USERMODE_I386_STACK_MIN; stop = USERMODE_I386_STACK_TOP;
+    } else if (image_fits_slot(&image, USERMODE_I386_SHELL_PROGRAM_MIN, USERMODE_I386_SHELL_PROGRAM_MAX)) {
+        pmin = USERMODE_I386_SHELL_PROGRAM_MIN; pmax = USERMODE_I386_SHELL_PROGRAM_MAX;
+        smin = USERMODE_I386_SHELL_STACK_MIN; stop = USERMODE_I386_SHELL_STACK_TOP;
+    } else { rc = -POSIX_ENOEXEC; goto done; }
+    t->backing = (uintptr_t)mm_core_alloc_pages(TASK_USER_SIZE / 4096u);
+    t->stack = (uintptr_t)mm_core_alloc_pages(USERMODE_KERNEL_STACK_SIZE / 4096u);
+    if (!t->backing || !t->stack) { rc = -POSIX_ENOSPC; goto done; }
+    zero_bytes((void*)t->backing, TASK_USER_SIZE);
+    zero_bytes((void*)t->stack, USERMODE_KERNEL_STACK_SIZE);
+    paging_task_map(task_memory(t));
+    /* Kernel loading uses a read-only ISO or RAMFS on i386; no yields
+       are allowed while the parent process's user mapping is replaced. */
+    rc = sprg_load_file(path_copy, SPRG_ARCH_I386, pmin, pmax, &image);
+    if (rc != SPRG_OK) rc = sprg_error_to_posix(rc);
+    else rc = build_initial_stack(smin, stop, path_copy, av, ev, &sp);
+    paging_task_map(task_memory(running));
+    if (rc < 0) goto done;
+    child = process_core_spawn_exec(path_copy, image.arch, image.entry,
+                                    image.segment_count, image.file_size, sp);
+    if (!child) { rc = -POSIX_ENOSPC; goto done; }
+    if (tty) {
+        int fd = posix_open(tty, FS_O_RDWR);
+        if (fd < 0 || posix_dup2(fd, 0) < 0 || posix_dup2(fd, 1) < 0 || posix_dup2(fd, 2) < 0) {
+            if (fd >= 3) (void)posix_close(fd);
+            child->state = PROCESS_STATE_ZOMBIE;
+            process_core_select(parent);
+            process_core_reap(child);
+            rc = -POSIX_EIO; goto done;
+        }
+        if (fd >= 3) (void)posix_close(fd);
+    }
+    process_core_select(parent);
+    child->state = PROCESS_STATE_RUNNABLE;
+    child->address_space = task_memory(t);
+    t->proc = child; t->detached = detached;
+    copy_bytes(t->fx, g_initial_fx, sizeof(t->fx));
+    {
+        uintptr_t* ks = (uintptr_t*)(t->stack + USERMODE_KERNEL_STACK_SIZE);
+        *--ks = 0u; /* ABI fake return address */
+        *--ks = (uintptr_t)task_enter;
+        for (i = 0u; i < 4u; ++i) *--ks = 0u;
+        t->rsp = (uintptr_t)ks;
+        child->kernel_stack = t->stack + USERMODE_KERNEL_STACK_SIZE;
+    }
+    if (out) *out = t;
+    rc = (int)child->pid;
+done:
+    if (rc < 0 && t && !t->proc) {
+        mm_core_free_pages((void*)t->backing, TASK_USER_SIZE / 4096u);
+        mm_core_free_pages((void*)t->stack, USERMODE_KERNEL_STACK_SIZE / 4096u);
+        zero_bytes(t, sizeof(*t));
+    }
+    irq_restore(flags);
+    return rc;
+}
+
+int usermode_spawn(const char* path, char* const argv[], char* const envp[], const char* tty) {
+    return task_launch(path, argv, envp, tty, 1u, 0);
+}
+
+int usermode_exec(const char* path, char* const argv[], char* const envp[]) {
+    task_t* child;
+    int rc = task_launch(path, argv, envp, 0, 0u, &child);
+    uint32_t flags;
     if (rc < 0) return rc;
+    flags = irq_save();
+    while (child->proc->state != PROCESS_STATE_ZOMBIE) {
+        running->wait_pid = child->proc->pid;
+        running->proc->state = PROCESS_STATE_BLOCKED;
+        if (!schedule_locked()) idle_locked();
+    }
+    running->wait_pid = 0u;
+    rc = child->proc->exit_status;
+    reap_task(child);
+    irq_restore(flags);
+    return rc;
+}
 
-    child = process_core_spawn_exec(path, image.arch, image.entry,
-                                    image.segment_count, image.file_size,
-                                    initial_sp);
-    if (child == 0) return -POSIX_ENOSPC;
+int usermode_kill(uint32_t pid) {
+    uint32_t flags = irq_save();
+    task_t* t;
+    if (pid <= 1u) { irq_restore(flags); return -POSIX_EPERM; }
+    t = find_task(pid);
+    if (!t || t->proc->state == PROCESS_STATE_ZOMBIE) {
+        irq_restore(flags); return -POSIX_ESRCH;
+    }
+    if (t == running) usermode_exit(137);
+    finish_task(t, 137);
+    irq_restore(flags);
+    return 0;
+}
 
-    old_saved_esp = g_usermode_saved_esp;
-    old_saved_eflags = g_usermode_saved_eflags;
-    old_tss_esp0 = g_usermode_tss.esp0;
-
-    g_usermode_tss.esp0 = (uint32_t)(uintptr_t)
-        &g_usermode_kernel_stacks[g_usermode_exec_depth][USERMODE_KERNEL_STACK_SIZE];
-    ++g_usermode_exec_depth;
-
-    status = usermode_i386_enter(image.entry, (uint32_t)initial_sp);
-
-    --g_usermode_exec_depth;
-    g_usermode_tss.esp0 = old_tss_esp0;
-    g_usermode_saved_esp = old_saved_esp;
-    g_usermode_saved_eflags = old_saved_eflags;
-
-    process_core_reap(child);
-    return status;
+int usermode_set_priority(uint32_t pid, uint32_t priority) {
+    uint32_t flags = irq_save();
+    task_t* t = find_task(pid);
+    if (pid <= 1u) { irq_restore(flags); return -POSIX_EPERM; }
+    if (!t || t->proc->state == PROCESS_STATE_ZOMBIE) {
+        irq_restore(flags); return -POSIX_ESRCH;
+    }
+    if (priority > SYSTEM1_TASK_PRIORITY_MAX) { irq_restore(flags); return -POSIX_EINVAL; }
+    t->proc->priority = priority; t->credit = 0;
+    irq_restore(flags);
+    return 0;
 }
 
 void usermode_exit(int status) {
-    process_core_exit_current(status);
-    usermode_i386_return(status);
-    __builtin_unreachable();
+    (void)irq_save();
+    if (!running || running == &tasks[0]) panic("Invalid task exit");
+    finish_task(running, status);
+    (void)schedule_locked();
+    panic("Zombie task resumed");
+}
+void usermode_fault(uint32_t vector) {
+    usermode_exit(128 + (int)vector);
 }

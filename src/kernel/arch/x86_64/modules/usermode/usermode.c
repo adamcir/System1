@@ -11,6 +11,7 @@
 #include "platform.h"
 #include "posix.h"
 #include "fs_core.h"
+#include "mm_core.h"
 
 /* Native long-mode SPRG v1 userspace in reserved low memory. */
 #define GDT_KERNEL_CODE 0x08u
@@ -46,7 +47,7 @@ extern void paging_task_map(uintptr_t backing);
 
 typedef struct {
     process_t* proc;
-    uintptr_t rsp;
+    uintptr_t rsp, backing, stack;
     uint64_t wake;
     uint32_t wait_pid;
     int32_t credit;
@@ -57,9 +58,7 @@ typedef struct {
 static uint64_t g_usermode_gdt[7] __attribute__((aligned(16)));
 static gdtr64_t g_usermode_gdt_ptr;
 static tss64_t g_usermode_tss;
-static uint8_t g_usermode_kernel_stacks[PROCESS_MAX][USERMODE_KERNEL_STACK_SIZE]
-    __attribute__((aligned(16)));
-static uint8_t g_user_memory[PROCESS_MAX - 1u][TASK_USER_SIZE] __attribute__((aligned(4096)));
+static uint8_t boot_kernel_stack[USERMODE_KERNEL_STACK_SIZE] __attribute__((aligned(16)));
 static uint8_t g_initial_fx[512] __attribute__((aligned(16)));
 static task_t tasks[PROCESS_MAX];
 static task_t* running;
@@ -80,7 +79,7 @@ static void idle_locked(void) {
     p->state = PROCESS_STATE_RUNNING;
 }
 static uintptr_t task_memory(task_t* t) {
-    return t == &tasks[0] ? 0u : (uintptr_t)g_user_memory[(uint32_t)(t - tasks) - 1u];
+    return t->backing;
 }
 static void copy_bytes(void* dst, const void* src, uint32_t size) {
     uint32_t i;
@@ -203,7 +202,7 @@ int usermode_init(void) {
 
     zero_bytes(g_usermode_gdt, sizeof(g_usermode_gdt));
     zero_bytes(&g_usermode_tss, sizeof(g_usermode_tss));
-    zero_bytes(g_usermode_kernel_stacks, sizeof(g_usermode_kernel_stacks));
+    zero_bytes(boot_kernel_stack, sizeof(boot_kernel_stack));
 
     g_usermode_gdt[1] = 0x00AF9A000000FFFFull; /* kernel 64-bit code */
     g_usermode_gdt[2] = 0x00CF92000000FFFFull; /* kernel data */
@@ -215,7 +214,7 @@ int usermode_init(void) {
         (((base >> 24) & 0xffull) << 56);
     g_usermode_gdt[6] = base >> 32;
     g_usermode_tss.rsp0 = (uint64_t)(uintptr_t)
-        &g_usermode_kernel_stacks[0][USERMODE_KERNEL_STACK_SIZE];
+        &boot_kernel_stack[USERMODE_KERNEL_STACK_SIZE];
     g_usermode_tss.iomap_base = sizeof(g_usermode_tss);
 
     klog_info("usermode64", "TSS and GDT initialized");
@@ -238,6 +237,7 @@ int usermode_init(void) {
 static void scheduler_prepare(void) {
     if (running) return;
     tasks[0].proc = process_core_current();
+    tasks[0].stack = (uintptr_t)boot_kernel_stack;
     running = &tasks[0];
 }
 
@@ -250,6 +250,8 @@ static task_t* find_task(uint32_t pid) {
 
 static void reap_task(task_t* t) {
     process_core_reap(t->proc);
+    mm_core_free_pages((void*)t->backing, TASK_USER_SIZE / 4096u);
+    mm_core_free_pages((void*)t->stack, USERMODE_KERNEL_STACK_SIZE / 4096u);
     zero_bytes(t, sizeof(*t));
 }
 
@@ -308,7 +310,7 @@ static int schedule_locked(void) {
     running = next;
     quantum = 0u;
     process_core_select(next->proc);
-    g_usermode_tss.rsp0 = (uintptr_t)&g_usermode_kernel_stacks[next - tasks][USERMODE_KERNEL_STACK_SIZE];
+    g_usermode_tss.rsp0 = next->stack + USERMODE_KERNEL_STACK_SIZE;
     paging_task_map(task_memory(next));
     usermode_context_switch(&old->rsp, next->rsp, old->fx, next->fx);
     return 1;
@@ -404,7 +406,11 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
         pmin = USERMODE_I386_SHELL_PROGRAM_MIN; pmax = USERMODE_I386_SHELL_PROGRAM_MAX;
         smin = USERMODE_I386_SHELL_STACK_MIN; stop = USERMODE_I386_SHELL_STACK_TOP;
     } else { rc = -POSIX_ENOEXEC; goto done; }
-    zero_bytes((void*)task_memory(t), TASK_USER_SIZE);
+    t->backing = (uintptr_t)mm_core_alloc_pages(TASK_USER_SIZE / 4096u);
+    t->stack = (uintptr_t)mm_core_alloc_pages(USERMODE_KERNEL_STACK_SIZE / 4096u);
+    if (!t->backing || !t->stack) { rc = -POSIX_ENOSPC; goto done; }
+    zero_bytes((void*)t->backing, TASK_USER_SIZE);
+    zero_bytes((void*)t->stack, USERMODE_KERNEL_STACK_SIZE);
     paging_task_map(task_memory(t));
     /* Kernel loading uses a read-only ISO or RAMFS on x86-64; no yields
        are allowed while the parent process's user mapping is replaced. */
@@ -430,20 +436,24 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     process_core_select(parent);
     child->state = PROCESS_STATE_RUNNABLE;
     child->address_space = task_memory(t);
-    zero_bytes(t, sizeof(*t));
     t->proc = child; t->detached = detached;
     copy_bytes(t->fx, g_initial_fx, sizeof(t->fx));
     {
-        uintptr_t* ks = (uintptr_t*)&g_usermode_kernel_stacks[t - tasks][USERMODE_KERNEL_STACK_SIZE];
+        uintptr_t* ks = (uintptr_t*)(t->stack + USERMODE_KERNEL_STACK_SIZE);
         *--ks = 0u; /* ABI fake return address */
         *--ks = (uintptr_t)task_enter;
         for (i = 0u; i < 6u; ++i) *--ks = 0u;
         t->rsp = (uintptr_t)ks;
-        child->kernel_stack = (uintptr_t)&g_usermode_kernel_stacks[t - tasks][USERMODE_KERNEL_STACK_SIZE];
+        child->kernel_stack = t->stack + USERMODE_KERNEL_STACK_SIZE;
     }
     if (out) *out = t;
     rc = (int)child->pid;
 done:
+    if (rc < 0 && t && !t->proc) {
+        mm_core_free_pages((void*)t->backing, TASK_USER_SIZE / 4096u);
+        mm_core_free_pages((void*)t->stack, USERMODE_KERNEL_STACK_SIZE / 4096u);
+        zero_bytes(t, sizeof(*t));
+    }
     irq_restore(flags);
     return rc;
 }

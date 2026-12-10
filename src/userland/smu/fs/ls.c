@@ -3,7 +3,7 @@
 #include "system1/unistd.h"
 #include "../common/uutil.h"
 
-#define LS_CAP 32u
+#define LS_CAP 64u
 static int g_all, g_long, g_dir_only;
 
 static void num(unsigned n) {

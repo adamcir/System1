@@ -21,6 +21,8 @@ typedef struct {
 int mm_core_init(uint32_t boot_magic, uint32_t boot_info_ptr);
 void* kmalloc_core(uint32_t size);
 void kfree_core(void* ptr);
+void* mm_core_alloc_pages(uint32_t count);
+void mm_core_free_pages(void* ptr, uint32_t count);
 void* mm_core_alloc_page(void);
 void mm_core_free_page(void* page);
 void mm_core_get_stats(mm_stats_t* out);
