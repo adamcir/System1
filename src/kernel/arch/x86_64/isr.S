@@ -2,6 +2,8 @@
 .code64
 
 .extern interrupts_dispatch
+.extern usermode_timer_tick
+.extern usermode_fault
 
 .macro ISR_NOERR n
 .global isr\n
@@ -36,8 +38,24 @@ isr_common:
     pushq %r14
     pushq %r15
 
-    movq 120(%rsp), %rdi
+    /* Preserve the frame pointer across ABI-aligned C calls and switching. */
+    movq %rsp,%r12
+    andq $-16,%rsp
+    movq 120(%r12),%rdi
+    cmpq $32,%rdi
+    jae 1f
+    testb $3,144(%r12)
+    jz 1f
+    call usermode_fault
+1:
     call interrupts_dispatch
+    cmpq $32,120(%r12)
+    jne 2f
+    testb $3,144(%r12)
+    jz 2f
+    call usermode_timer_tick
+2:
+    movq %r12,%rsp
 
     popq %r15
     popq %r14

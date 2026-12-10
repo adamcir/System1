@@ -101,7 +101,7 @@ $(BUILD_OBJ)/smod/i386/%.o: src/modules/pc/%.c include/smod.h | $(BUILD_OBJ)
 
 $(BUILD_OBJ)/smod/x86_64/%.o: src/modules/pc/%.c include/smod.h | $(BUILD_OBJ)
 	mkdir -p $(dir $@)
-	$(X64_CC) $(CFLAGS_COMMON) -Iinclude -Isrc/kernel/core/interrupts -Isrc/kernel/core/input -Isrc/kernel/core/tty -Isrc/kernel/core/fs -Isrc/kernel/drivers/pc -m64 -mno-red-zone -O2 -fpie -ffunction-sections -fno-builtin -fno-asynchronous-unwind-tables -c $< -o $@
+	$(X64_CC) $(CFLAGS_COMMON) -Iinclude -Isrc/kernel/core/interrupts -Isrc/kernel/core/input -Isrc/kernel/core/tty -Isrc/kernel/core/fs -Isrc/kernel/drivers/pc -m64 -mno-red-zone -mgeneral-regs-only -O2 -fpie -ffunction-sections -fno-builtin -fno-asynchronous-unwind-tables -c $< -o $@
 
 $(BUILD_OBJ)/smod/i386/%.elf: $(BUILD_OBJ)/smod/i386/%.o tools/linker/linker.smod.ld
 	$(I386_LD) -m elf_i386 -nostdlib -T tools/linker/linker.smod.ld -o $@ $<
@@ -158,7 +158,7 @@ $(BUILD_OBJ)/i386/%.o: %.c | $(BUILD_OBJ)
 
 $(BUILD_OBJ)/x86_64/%.o: %.c | $(BUILD_OBJ)
 	mkdir -p $(dir $@)
-	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -c $< -o $@
+	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -mgeneral-regs-only -c $< -o $@
 
 $(BUILD_OBJ)/i386-floppy/%.o: %.c | $(BUILD_OBJ)
 	mkdir -p $(dir $@)
@@ -183,22 +183,22 @@ $(BUILD_OBJ)/kernel_i386.o: $(KDIR_I386)/kernel.c | $(BUILD_OBJ)
 	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -c $< -o $@
 
 $(BUILD_OBJ)/usermode_x64.o: $(USERMODE64_SRC) | $(BUILD_OBJ)
-	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -c $< -o $@
+	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -mgeneral-regs-only -c $< -o $@
 
 $(BUILD_OBJ)/usermode_i386.o: $(USERMODE32_SRC) | $(BUILD_OBJ)
 	$(I386_CC) $(CFLAGS_COMMON) $(I386_INCLUDES) -m32 -c $< -o $@
 
 $(BUILD_OBJ)/mb2_64.o: $(MB2_SRC) | $(BUILD_OBJ)
-	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -c $< -o $@
+	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -mgeneral-regs-only -c $< -o $@
 
 $(BUILD_OBJ)/entry_x64.o: $(ENTRY64_SRC) | $(BUILD_OBJ)
-	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -c $< -o $@
+	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -mgeneral-regs-only -c $< -o $@
 
 $(BUILD_OBJ)/isr_x64.o: $(ISR64_SRC) | $(BUILD_OBJ)
-	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -c $< -o $@
+	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -mgeneral-regs-only -c $< -o $@
 
 $(BUILD_OBJ)/kernel_x64.o: $(KDIR_X64)/kernel.c | $(BUILD_OBJ)
-	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -c $< -o $@
+	$(X64_CC) $(CFLAGS_COMMON) $(X64_INCLUDES) -m64 -mno-red-zone -mgeneral-regs-only -c $< -o $@
 
 $(BUILD_OBJ)/entry_floppy_i386.o: $(ENTRYFLP_SRC) | $(BUILD_OBJ)
 	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -c $< -o $@
@@ -268,3 +268,9 @@ run-img-32: $(IMG32)
 clean:
 	rm -rf $(BUILD_DIR)
 	$(MAKE) -C src/userland clean
+
+.PHONY: scheduler-check
+scheduler-check:
+	@mkdir -p build
+	$(CC) -Wall -Wextra -Werror -Iinclude -Isrc/kernel/core/process tools/tests/scheduler_policy_test.c -o build/scheduler_policy_test
+	./build/scheduler_policy_test

@@ -4,6 +4,7 @@
 #include "input.h"
 #include "signals.h"
 #include "display.h"
+#include "usermode.h"
 
 #define TTY_TAB_WIDTH 8u
 
@@ -151,7 +152,11 @@ int tty_core_readline_ex(char* buf, uint32_t cap, const tty_readline_hooks_t* ho
         input_poll();
         key = input_take_key();
         if (key == KEY_NONE) {
+#if defined(__x86_64__)
+            usermode_pause();
+#else
             platform_cpu_idle();
+#endif
             continue;
         }
 

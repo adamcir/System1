@@ -9,6 +9,7 @@
 #include "process_core.h"
 #include "tty.h"
 #include "module.h"
+#include "usermode.h"
 
 typedef struct {
     uint8_t used;
@@ -274,6 +275,40 @@ int fd_core_close(int fd) {
     return fd_release_entry(table, fd);
 }
 
+static int fd_serial_terminal(const fd_description_t* desc);
+static int fd_serial_readline(char* out, uint32_t cap) {
+    uint32_t n = 0u;
+    if (!cap) return 0;
+    for (;;) {
+        int k = input_take_serial_key();
+        if (k == KEY_NONE) {
+#if defined(__x86_64__)
+            usermode_pause();
+#else
+            platform_cpu_idle();
+#endif
+            continue;
+        }
+        if (k == '\n' || k == 3) {
+            if (k == 3) n = 0u;
+            smod_serial_write('\n');
+            out[n] = 0;
+            return (int)n;
+        }
+        if (k == '\b') {
+            if (n) {
+                --n;
+                smod_serial_write('\b'); smod_serial_write(' '); smod_serial_write('\b');
+            }
+            continue;
+        }
+        if (k >= 32 && k < 127 && n + 1u < cap) {
+            out[n++] = (char)k;
+            smod_serial_write((char)k);
+        }
+    }
+}
+
 int fd_core_read(int fd, void* buffer, uint32_t count) {
     fd_table_t* table;
     fd_description_t* desc;
@@ -293,6 +328,9 @@ int fd_core_read(int fd, void* buffer, uint32_t count) {
 
     if (desc->kind != FD_KIND_VFS) return -POSIX_EBADF;
     if ((desc->flags & FS_O_RDWR) == FS_O_WRONLY) return -POSIX_EBADF;
+
+    if (fd == POSIX_STDIN_FILENO && fd_serial_terminal(desc))
+        return fd_serial_readline((char*)buffer, count);
 
     rc = fs_core_read(desc->node_id, desc->offset, (char*)buffer, count, &size);
     if (rc != FS_OK) return fd_to_errno(rc);
@@ -513,7 +551,7 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
         return 0;
     }
 
-    if (request == 0x5302u) {
+    if (request == 0x5302u || request == 0x5306u) {
         int key;
 
         if (!fd_terminal_input(desc)) return -POSIX_ENOTTY;
@@ -521,7 +559,12 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
             if (fd_serial_terminal(desc)) key = input_take_serial_key();
             else { input_poll(); key = input_take_key(); }
             if (key == KEY_NONE) {
+                if (request == 0x5306u) return KEY_NONE;
+#if defined(__x86_64__)
+                usermode_pause();
+#else
                 platform_cpu_idle();
+#endif
                 continue;
             }
             if (key == KEY_CTRL_ALT_DEL) {

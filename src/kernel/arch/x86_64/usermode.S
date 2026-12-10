@@ -1,8 +1,6 @@
 .section .text
 .code64
 .extern syscall_dispatch
-.extern g_usermode_saved_rsp
-.extern g_usermode_saved_rflags
 
 /* Native SPRG v1 int 0x80: low-address arguments. */
 .global syscall_entry
@@ -51,48 +49,55 @@ syscall_entry:
     popq %rax
     iretq
 
-.global usermode_x64_enter
-.type usermode_x64_enter,@function
-usermode_x64_enter:
+.global usermode_context_switch
+.type usermode_context_switch,@function
+/* old stack pointer, new stack pointer, old FXSAVE area, new area */
+usermode_context_switch:
     pushq %rbx
     pushq %rbp
     pushq %r12
     pushq %r13
     pushq %r14
     pushq %r15
-    movq %rsp, g_usermode_saved_rsp(%rip)
-    pushfq
-    popq g_usermode_saved_rflags(%rip)
-    movw $0x23, %ax
-    movw %ax, %ds
-    movw %ax, %es
-    movw %ax, %fs
-    movw %ax, %gs
-    pushq $0x23
-    pushq %rsi
-    pushfq
-    orq $0x200,(%rsp)
-    pushq $0x1b
-    pushq %rdi
-    iretq
-
-.global usermode_x64_return
-.type usermode_x64_return,@function
-usermode_x64_return:
-    movl %edi,%eax
-    movq g_usermode_saved_rsp(%rip),%rsp
-    movw $0x10,%dx
-    movw %dx,%ds
-    movw %dx,%es
-    movw %dx,%fs
-    movw %dx,%gs
+    fxsave64 (%rdx)
+    movq %rsp,(%rdi)
+    movq %rsi,%rsp
+    fxrstor64 (%rcx)
     popq %r15
     popq %r14
     popq %r13
     popq %r12
     popq %rbp
     popq %rbx
-    pushq g_usermode_saved_rflags(%rip)
-    popfq
     ret
+
+.global usermode_x64_enter
+.type usermode_x64_enter,@function
+usermode_x64_enter:
+    movw $0x23,%ax
+    movw %ax,%ds
+    movw %ax,%es
+    movw %ax,%fs
+    movw %ax,%gs
+    pushq $0x23
+    pushq %rsi
+    pushq $0x202
+    pushq $0x1b
+    pushq %rdi
+    xorq %rax,%rax
+    xorq %rbx,%rbx
+    xorq %rcx,%rcx
+    xorq %rdx,%rdx
+    xorq %rsi,%rsi
+    xorq %rdi,%rdi
+    xorq %rbp,%rbp
+    xorq %r8,%r8
+    xorq %r9,%r9
+    xorq %r10,%r10
+    xorq %r11,%r11
+    xorq %r12,%r12
+    xorq %r13,%r13
+    xorq %r14,%r14
+    xorq %r15,%r15
+    iretq
 .section .note.GNU-stack,"",@progbits

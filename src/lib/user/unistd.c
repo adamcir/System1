@@ -4,6 +4,7 @@
 #include "system1/stat.h"
 #include "system1/time.h"
 #include "system1/unistd.h"
+#include "system1/task.h"
 
 static int posix_result(int rc) {
     if (rc < 0) {
@@ -181,4 +182,24 @@ int ioctl(int fd, unsigned request, unsigned arg) {
 int reboot(unsigned how) {
     return posix_result(system1_syscall(SYS_REBOOT,
         (uint32_t)how, 0u, 0u, 0u));
+}
+
+int task_list(system1_task_info_t* out, unsigned cap) {
+    return posix_result(system1_syscall(SYS_TASK_LIST, (uint32_t)(uintptr_t)out, cap, 0u, 0u));
+}
+int task_kill(unsigned pid) {
+    return posix_result(system1_syscall(SYS_TASK_KILL, pid, 0u, 0u, 0u));
+}
+int task_set_priority(unsigned pid, unsigned priority) {
+    return posix_result(system1_syscall(SYS_TASK_PRIORITY, pid, priority, 0u, 0u));
+}
+int task_spawn(const char* path, char* const argv[], char* const envp[]) {
+    return posix_result(system1_syscall(SYS_TASK_SPAWN, (uint32_t)(uintptr_t)path,
+        (uint32_t)(uintptr_t)argv, (uint32_t)(uintptr_t)envp, 0u));
+}
+unsigned task_ticks(void) {
+    return (unsigned)system1_syscall(SYS_TASK_TICKS, 0u, 0u, 0u, 0u);
+}
+int task_yield(void) {
+    return posix_result(system1_syscall(SYS_TASK_YIELD, 0u, 0u, 0u, 0u));
 }

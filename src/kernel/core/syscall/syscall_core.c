@@ -1,6 +1,60 @@
 #include "syscall_core.h"
 #include "fs.h"
 #include "posix.h"
+#include "process_core.h"
+#include "interrupts.h"
+#include "usermode.h"
+
+#if defined(__x86_64__)
+/* The current private SPRG window is the only user-accessible mapping.
+ * Never dereference a caller-provided kernel address in a system call.
+ */
+static int user_span(uintptr_t p, uintptr_t n) {
+    return p >= 0x60000u && n <= 0x3f000u && p <= 0x9f000u - n;
+}
+static int user_path(uintptr_t p) {
+    uint32_t i;
+    for (i = 0u; i < FS_PATH_CAP; ++i) {
+        if (!user_span(p + i, 1u)) return 0;
+        if (!((const char*)p)[i]) return 1;
+    }
+    return 0;
+}
+static int user_args_valid(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2) {
+    switch (nr) {
+        case SYS_READ: case SYS_WRITE:
+            return user_span(a1, a2);
+        case SYS_OPEN: case SYS_CHDIR: case SYS_MKDIR: case SYS_UNLINK:
+        case SYS_RMDIR: case SYS_ACCESS:
+            return user_path(a0);
+        case SYS_STAT:
+            return user_path(a0) && user_span(a1, sizeof(fs_stat_t));
+        case SYS_FSTAT:
+            return user_span(a1, sizeof(fs_stat_t));
+        case SYS_GETCWD:
+            return user_span(a0, a1);
+        case SYS_SYMLINK:
+            return user_path(a0) && user_path(a1);
+        case SYS_READLINK:
+            return user_path(a0) && user_span(a1, a2);
+        case SYS_GETDENTS:
+            return user_path(a0) && user_span(a1,
+                (a2 > 32u ? 32u : a2) * sizeof(system1_dirent_t));
+        case SYS_NANOSLEEP:
+            return user_span(a0, sizeof(posix_timespec_t)) &&
+                (!a1 || user_span(a1, sizeof(posix_timespec_t)));
+        case SYS_IOCTL:
+            if (a1 == 0x5304u) {
+                struct line { const char* buffer; uint32_t len, cursor; };
+                const struct line* l = (const struct line*)(uintptr_t)a2;
+                if (!user_span(a2, sizeof(*l))) return 0;
+                return l->cursor <= l->len && user_span((uintptr_t)l->buffer, l->len);
+            }
+            return 1;
+        default: return 1;
+    }
+}
+#endif
 
 void syscall_core_init(void) {
     /* process_init() is performed once by bootstrap before syscall init. */
@@ -9,6 +63,28 @@ void syscall_core_init(void) {
 
 int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     (void)a3;
+#if defined(__x86_64__)
+    if (!user_args_valid(nr, a0, a1, a2)) return -POSIX_EINVAL;
+#endif
+    if (nr == SYS_TASK_LIST) {
+        if (!a1 || a1 > PROCESS_MAX) return -POSIX_EINVAL;
+#if defined(__x86_64__)
+        if (a0 < 0x60000u || a0 > 0x9f000u - a1 * sizeof(system1_task_info_t))
+            return -POSIX_EINVAL;
+#endif
+        return process_core_snapshot((system1_task_info_t*)(uintptr_t)a0, a1);
+    }
+    if (nr == SYS_TASK_TICKS) return (int)(uint32_t)timer_ticks_get();
+#if defined(__x86_64__)
+    if (nr == SYS_TASK_KILL) return usermode_kill(a0);
+    if (nr == SYS_TASK_PRIORITY) return usermode_set_priority(a0, a1);
+    if (nr == SYS_TASK_SPAWN)
+        return usermode_spawn((const char*)(uintptr_t)a0,
+                              (char* const*)(uintptr_t)a1, (char* const*)(uintptr_t)a2, 0);
+    if (nr == SYS_TASK_YIELD) { usermode_pause(); return 0; }
+#else
+    if (nr >= SYS_TASK_KILL && nr <= SYS_TASK_YIELD) return -POSIX_ENOSYS;
+#endif
 
     if (nr == SYS_READ) {
         return posix_read((int)a0, (void*)(uintptr_t)a1, a2);

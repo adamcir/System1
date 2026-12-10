@@ -4,8 +4,11 @@
 #include "fd_core.h"
 #include "fs_core.h"
 #include "types.h"
+#define SYSTEM1_TASK_KERNEL
+#include "system1/task.h"
+#undef SYSTEM1_TASK_KERNEL
 
-#define PROCESS_MAX 16u
+#define PROCESS_MAX SYSTEM1_TASK_CAP
 #define PROCESS_NAME_CAP 24u
 
 typedef enum {
@@ -21,6 +24,7 @@ typedef struct {
     uint32_t ppid;
     process_state_t state;
     int exit_status;
+    uint32_t priority, cpu_ticks;
     char cwd[FS_PATH_CAP];
     fd_table_t fd_table;
     uintptr_t address_space;
@@ -42,5 +46,9 @@ process_t* process_core_spawn_exec(const char* path, uint32_t arch, uint32_t ent
                                    uintptr_t user_sp);
 void process_core_exit_current(int status);
 void process_core_reap(process_t* process);
+void process_core_select(process_t* process);
+process_t* process_core_at(uint32_t index);
+void process_core_tick(void);
+int process_core_snapshot(system1_task_info_t* out, uint32_t cap);
 
 #endif

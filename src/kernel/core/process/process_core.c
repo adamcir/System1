@@ -24,6 +24,8 @@ static void process_clear(process_t* process) {
     process->ppid = 0u;
     process->state = PROCESS_STATE_UNUSED;
     process->exit_status = 0;
+    process->priority = SYSTEM1_TASK_PRIORITY_DEFAULT;
+    process->cpu_ticks = 0u;
     process->cwd[0] = '\0';
     fd_core_table_reset(&process->fd_table);
     process->address_space = 0u;
@@ -49,6 +51,7 @@ void process_core_init(void) {
     initial = &g_processes[0];
     initial->pid = g_next_pid++;
     initial->ppid = 0u;
+    initial->priority = 0u;
     initial->state = PROCESS_STATE_RUNNING;
     process_copy_string(initial->cwd, FS_PATH_CAP, "/");
     fd_core_table_init(&initial->fd_table);
@@ -116,6 +119,7 @@ process_t* process_core_spawn_exec(const char* path, uint32_t arch, uint32_t ent
         child->pid = g_next_pid++;
         child->ppid = (parent != 0) ? parent->pid : 0u;
         child->state = PROCESS_STATE_RUNNING;
+        child->priority = parent && parent->pid != 1u ? parent->priority : SYSTEM1_TASK_PRIORITY_DEFAULT;
         child->user_sp = user_sp;
         if (parent != 0) {
             process_copy_string(child->cwd, FS_PATH_CAP, parent->cwd);
@@ -163,4 +167,29 @@ void process_core_reap(process_t* process) {
 
     fd_core_table_destroy(&process->fd_table);
     process_clear(process);
+}
+
+void process_core_select(process_t* process) { g_current_process = process; }
+process_t* process_core_at(uint32_t index) {
+    return index < PROCESS_MAX ? &g_processes[index] : 0;
+}
+void process_core_tick(void) {
+    if (g_current_process && g_current_process->state == PROCESS_STATE_RUNNING)
+        ++g_current_process->cpu_ticks;
+}
+int process_core_snapshot(system1_task_info_t* out, uint32_t cap) {
+    uint32_t i, n = 0u;
+    if (!out || !cap || cap > PROCESS_MAX) return -22;
+    for (i = 0u; i < PROCESS_MAX && n < cap; ++i) {
+        process_t* p = &g_processes[i];
+        if (p->state == PROCESS_STATE_UNUSED) continue;
+        out[n].pid = p->pid;
+        out[n].ppid = p->ppid;
+        out[n].state = (uint32_t)p->state;
+        out[n].priority = p->priority;
+        out[n].cpu_ticks = p->cpu_ticks;
+        process_copy_string(out[n].name, SYSTEM1_TASK_NAME_CAP, p->name);
+        ++n;
+    }
+    return (int)n;
 }

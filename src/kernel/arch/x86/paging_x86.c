@@ -278,3 +278,22 @@ int paging_core_set_user_range(uintptr_t start, uintptr_t end, uint8_t writable)
     return 0;
 #endif
 }
+
+#if defined(__x86_64__)
+/* Each task keeps a distinct backing store for the SPRG v1 virtual window.
+ * Only the selected task's pages have U/S permission. Kernel identity
+ * mappings outside that window remain supervisor-only.
+ * Caller must hold interrupts disabled on the single CPU.
+ */
+void paging_task_map(uintptr_t backing) {
+    uintptr_t va;
+    g_pml4[0] |= 4ull;
+    g_pdpt[0] |= 4ull;
+    g_pd[0] |= 4ull;
+    for (va = 0x60000u; va < 0x9f000u; va += PAGE_SIZE) {
+        uintptr_t phys = backing ? backing + va - 0x60000u : va;
+        g_pt[0][va >> 12] = (uint64_t)phys | (backing ? 7ull : 3ull);
+    }
+    load_cr3_ptr((uintptr_t)&g_pml4[0]);
+}
+#endif

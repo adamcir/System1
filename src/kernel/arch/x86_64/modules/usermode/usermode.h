@@ -1,8 +1,15 @@
 #ifndef SYSTEM1_X86_64_USERMODE_H
 #define SYSTEM1_X86_64_USERMODE_H
+#include "types.h"
 
 int usermode_init(void);
 int usermode_exec(const char* path, char* const argv[], char* const envp[]);
+int usermode_spawn(const char* path, char* const argv[], char* const envp[], const char* tty);
+int usermode_kill(uint32_t pid);
+int usermode_set_priority(uint32_t pid, uint32_t priority);
+void usermode_pause(void);
+void usermode_timer_tick(void);
+void usermode_fault(uint32_t vector) __attribute__((noreturn));
 void usermode_exit(int status) __attribute__((noreturn));
 
 #endif

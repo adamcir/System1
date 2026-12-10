@@ -7,7 +7,8 @@ int main(int argc, char** argv, char** envp) {
     u_puts(SMU_NAME " (SMU)\n");
     u_puts("MultiShell (MSh) and independent System/1 utilities\n");
     u_puts("Builtins: cd exit\n");
-    u_puts("Programs: help clear echo ls cat pwd mkdir touch write rm ln readlink stat history sleep true false adatext kconfig sync reboot shutdown\n");
+    u_puts("Programs: help clear echo ls cat pwd mkdir touch write rm ln readlink stat history sleep true false adatext kconfig sync reboot shutdown ps top kill killall renice spawn\n");
+    u_puts("Tasks: spawn program [args], ps, top [-n count], kill pid, killall name, renice priority pid\n");
     u_puts("Editing: Up/Down history, Left/Right, Insert, Delete, Tab completion\n");
     u_puts("Directories: TAB adds '/', ls -la, rm -rf dir/\n");
     u_puts("Devices: /dev/tty, /dev/console, /dev/ttyS0, /dev/kmsg\n");

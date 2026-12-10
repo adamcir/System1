@@ -9,6 +9,7 @@
 #include "syscall.h"
 #include "tty.h"
 #include "display.h"
+#include "usermode.h"
 
 int bootstrap_init(uint32_t boot_magic, uint32_t boot_info_ptr) {
     (void)boot_magic;
@@ -114,6 +115,14 @@ int bootstrap_start_shell(void) {
     klog_info("bootstrap", "Starting configured userspace shell");
     /* Boot diagnostics use colors; normal userspace starts with white text. */
     tty_set_color(TTY_WHITE);
+#if defined(__x86_64__)
+    if (devfs_lookup("tty1") >= 0 && smod_serial_rx_available()) {
+        char* serial_env[] = {"TTY=ttyS0", 0};
+        int serial_pid = usermode_spawn(shell_path, argv, serial_env, "/dev/ttyS0");
+        if (serial_pid < 0) klog_info("bootstrap", "Serial shell unavailable");
+        else klog_info("bootstrap", "Independent COM1 shell scheduled");
+    }
+#endif
     rc = posix_execve(shell_path, argv, 0);
     if (rc < 0) {
         tty_puts("bootstrap: shell exec failure errno=");

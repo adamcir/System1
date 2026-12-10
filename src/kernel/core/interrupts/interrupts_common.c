@@ -1,6 +1,7 @@
 #include "types.h"
 #include "interrupts_common.h"
 #include "irq_chip.h"
+#include "process_core.h"
 
 
 void interrupts_common_state_reset(interrupts_common_state_t* state) {
@@ -27,6 +28,7 @@ void interrupts_common_pit_init(uint32_t hz) {
 
 void interrupts_common_timer_irq(interrupts_common_state_t* state) {
     state->timer_ticks++;
+    process_core_tick();
 }
 
 void interrupts_common_dispatch(interrupts_common_state_t* state, uint8_t vector) {

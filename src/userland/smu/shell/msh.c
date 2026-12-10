@@ -792,6 +792,12 @@ int main(int argc, char** argv, char** envp) {
     (void)argc; (void)argv; (void)envp;
 
     load_config();
+    if (envp) {
+        unsigned e;
+        for (e = 0u; envp[e]; ++e)
+            if (u_streq(envp[e], "TTY=ttyS0"))
+                (void)u_copy(g_history_file, sizeof(g_history_file), "/root/historyS0");
+    }
     load_history();
     show_motd();
     if (g_banner != 0u) u_puts(SMU_NAME " - MultiShell (MSh)\n");

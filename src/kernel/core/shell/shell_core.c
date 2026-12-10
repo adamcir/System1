@@ -1308,13 +1308,15 @@ static int shell_run_external(char** argv, uint32_t argc) {
     shell_memcpy(path + prefix, name, len + 1u);
     for (i = 0u; i < argc; ++i) child_argv[i] = argv[i];
     child_argv[argc] = 0;
-    rc = posix_execve(path, child_argv, 0);
-    if (rc == -POSIX_ENOENT &&
-        !(len >= 4u && shell_streq(name + len - 4u, ".prg")) &&
-        prefix + len + 4u < sizeof(path)) {
+    /* SPRG v1 requires the .prg suffix before even checking the FS. */
+    if (!(len >= 4u && shell_streq(name + len - 4u, ".prg"))) {
+        if (prefix + len + 4u >= sizeof(path)) {
+            shell_print_usage(name, "path too long");
+            return 1;
+        }
         shell_memcpy(path + prefix + len, ".prg", 5u);
-        rc = posix_execve(path, child_argv, 0);
     }
+    rc = posix_execve(path, child_argv, 0);
     if (rc == -POSIX_ENOENT) return 0;
     if (rc < 0) shell_print_posix_path_error(name, path, rc);
     return 1;
