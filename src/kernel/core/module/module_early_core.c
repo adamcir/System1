@@ -46,11 +46,19 @@ int smod_boot_early_init(uint32_t magic, uint32_t info_ptr) {
     extern const uint8_t __smod_floppy_fdc_begin[];
     extern const uint8_t __smod_floppy_fdc_end[];
 
+    extern const uint8_t __smod_floppy_vga_begin[], __smod_floppy_vga_end[];
+    extern const uint8_t __smod_floppy_ps2_begin[], __smod_floppy_ps2_end[];
     (void)info_ptr;
     if (magic != SMOD_FLOPPY_MAGIC) return 0;
     if (smod_core_preload(__smod_floppy_com1_begin,
         (uint32_t)(__smod_floppy_com1_end - __smod_floppy_com1_begin),
         "com1.mod") == 0) ++loaded;
+    if (smod_core_preload(__smod_floppy_vga_begin,
+        (uint32_t)(__smod_floppy_vga_end - __smod_floppy_vga_begin),
+        "vga.mod") == 0) ++loaded;
+    if (smod_core_preload(__smod_floppy_ps2_begin,
+        (uint32_t)(__smod_floppy_ps2_end - __smod_floppy_ps2_begin),
+        "ps2.mod") == 0) ++loaded;
     if (smod_core_preload(__smod_floppy_cmos_begin,
         (uint32_t)(__smod_floppy_cmos_end - __smod_floppy_cmos_begin),
         "cmos.mod") == 0) ++loaded;

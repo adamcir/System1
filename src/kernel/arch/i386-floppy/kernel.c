@@ -13,6 +13,7 @@
 #include "module.h"
 #include "floppy_controller.h"
 #include "usermode.h"
+#include "fs_core.h"
 
 #define FLOPPY_MAGIC 0x53314D47u
 
@@ -22,15 +23,24 @@ void kmain_floppy_i386(uint32_t magic, uint32_t boot_info_ptr) {
     if (paging_init(magic, boot_info_ptr) != 0) {
         panic("Paging_init failed");
     }
-    klog_info("paging", "Initialized");
-
     (void)smod_boot_early_init(magic, boot_info_ptr);
-    tty_init();
+    /* SMOD display activation initializes VGA; do not clear its boot log. */
+    klog_info("paging", "Initialized");
 
     if (mm_init(magic, boot_info_ptr) != 0) {
         panic("MM_init failed");
     }
     klog_info("mm", "Initialized");
+
+    /* Mount boot media and finish module discovery before kernel bootstrap. */
+    fs_core_set_boot_context(magic, boot_info_ptr);
+    if (fs_core_init_ramfs() != FS_OK) panic("RAMFS initialization failed");
+    {
+        int rc = fs_core_mount_boot_media();
+        if (rc == FS_OK) klog_info("boot", "Physical filesystem mounted as root");
+        else klog_info("boot", "RAM-only mode");
+    }
+    (void)smod_boot_load_all(magic);
 
     if (usermode_init() != 0) {
         panic("Usermode_init failed");
