@@ -6,7 +6,7 @@ X64_CC       ?= $(shell command -v x86_64-elf-gcc 2>/dev/null || command -v x86_
 X64_LD       ?= $(shell command -v x86_64-elf-ld 2>/dev/null || command -v x86_64-linux-gnu-ld 2>/dev/null || command -v ld 2>/dev/null)
 QEMU32       ?= qemu-system-i386 -m 32M
 QEMU64       ?= qemu-system-x86_64 -m 64M
-QEMUFLP      ?= qemu-system-i386 -m 4M -serial stdio
+QEMUFLP      ?= qemu-system-i386 -m 4M
 
 BUILD_DIR := build
 BUILD_OBJ := $(BUILD_DIR)/obj
