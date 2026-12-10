@@ -86,35 +86,6 @@ static char fat12_lower(char c) {
     return c;
 }
 
-static int fat12_short_alias_eq(const char* stored, const char* requested) {
-    uint32_t alias_len = 0u;
-    uint32_t i;
-
-    while (stored[alias_len] != '\0' && stored[alias_len] != '~') {
-        ++alias_len;
-    }
-
-    if (stored[alias_len] != '~' || alias_len == 0u || requested[alias_len] == '\0') {
-        return 0;
-    }
-
-    i = alias_len + 1u;
-    while (stored[i] != '\0') {
-        if (stored[i] < '0' || stored[i] > '9') {
-            return 0;
-        }
-        ++i;
-    }
-
-    for (i = 0u; i < alias_len; ++i) {
-        if (fat12_lower(stored[i]) != fat12_lower(requested[i])) {
-            return 0;
-        }
-    }
-
-    return 1;
-}
-
 static int fat12_name_eq(const char* a, const char* b) {
     uint32_t i = 0u;
 
@@ -129,7 +100,7 @@ static int fat12_name_eq(const char* a, const char* b) {
         return 1;
     }
 
-    return fat12_short_alias_eq(a, b);
+    return 0; /* Never guess a long name from an unrelated short alias. */
 }
 
 static void fat12_copy_string(char* dst, uint32_t cap, const char* src) {

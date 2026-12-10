@@ -18,7 +18,7 @@ CFLAGS := -ffreestanding -fno-pic -fno-pie -fno-stack-protector -nostdlib -nostd
 
 SMU_FS_COMMANDS := cat ls mkdir pwd rm touch ln readlink write stat
 SMU_CORE_COMMANDS := echo help history clear sleep true false
-SMU_SYSTEM_COMMANDS := kconfig reboot shutdown sync ps top kill killall renice spawn syslogon whoami id users useradd passwd hostname usermod admdo
+SMU_SYSTEM_COMMANDS := kconfig reboot shutdown sync ps top kill killall renice spawn syslogon whoami id users useradd passwd hostname usermod admdo groupadd groups gpasswd chmod chown chgrp
 SMU_EDITOR_COMMANDS := adatext
 SMU_COMMANDS := $(SMU_FS_COMMANDS) $(SMU_CORE_COMMANDS) $(SMU_SYSTEM_COMMANDS) $(SMU_EDITOR_COMMANDS)
 
@@ -45,7 +45,7 @@ $(BUILD_DIR):
 $(BUILD_DIR)/crt0.o: crt0.$(ARCH).S | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
-$(BUILD_DIR)/unistd.o: $(ROOT_DIR)/src/lib/user/unistd.c $(ROOT_DIR)/include/system1/task.h $(ROOT_DIR)/include/system1/user.h | $(BUILD_DIR)
+$(BUILD_DIR)/unistd.o: $(ROOT_DIR)/src/lib/user/unistd.c $(ROOT_DIR)/include/system1/task.h $(ROOT_DIR)/include/system1/user.h $(ROOT_DIR)/include/system1/permissions.h $(SMU_DIR)/system/permutil.h | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/syscall.o: $(ROOT_DIR)/src/lib/user/syscall.c | $(BUILD_DIR)
@@ -57,13 +57,13 @@ $(BUILD_DIR)/errno.o: $(ROOT_DIR)/src/lib/user/errno.c | $(BUILD_DIR)
 $(BUILD_DIR)/msh.o: $(SMU_DIR)/shell/msh.c $(SMU_DIR)/shell/redir.h | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
-$(SMU_FS_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/fs/%.c | $(BUILD_DIR)
+$(SMU_FS_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/fs/%.c $(SMU_DIR)/system/permutil.h $(ROOT_DIR)/include/system1/permissions.h | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(SMU_CORE_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/core/%.c | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
-$(SMU_SYSTEM_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/system/%.c $(SMU_DIR)/system/taskutil.h $(SMU_DIR)/system/authutil.h $(ROOT_DIR)/include/system1/task.h $(ROOT_DIR)/include/system1/user.h | $(BUILD_DIR)
+$(SMU_SYSTEM_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/system/%.c $(SMU_DIR)/system/taskutil.h $(SMU_DIR)/system/authutil.h $(SMU_DIR)/system/permutil.h $(ROOT_DIR)/include/system1/task.h $(ROOT_DIR)/include/system1/user.h $(ROOT_DIR)/include/system1/permissions.h | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(SMU_EDITOR_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/editor/%.c | $(BUILD_DIR)

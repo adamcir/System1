@@ -1,4 +1,5 @@
 #include "authutil.h"
+#include "system1/permissions.h"
 #include "system1/errno.h"
 
 int main(int argc, char** argv) {
@@ -16,6 +17,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (user.uid != 0u) {
+        if(admdo_allowed()!=1){u_err("admdo: not a member of admdoers\n");return 1;}
         if (!isatty(STDIN_FILENO)) {
             u_err("admdo: interactive terminal required\n");
             return 1;
@@ -27,7 +29,7 @@ int main(int argc, char** argv) {
     auth_wipe(secret, sizeof(secret));
     if (rc < 0) {
         if (error == EPERM)
-            u_err("admdo: denied; root must set a password first\n");
+            u_err("admdo: denied; membership and a root password are required\n");
         else if (error == EACCES)
             u_err("admdo: incorrect password or command not allowed\n");
         else u_err("admdo: unable to run command\n");

@@ -1,5 +1,6 @@
 #include "system1/dirent.h"
 #include "system1/stat.h"
+#include "../system/permutil.h"
 #include "system1/unistd.h"
 #include "../common/uutil.h"
 
@@ -16,10 +17,17 @@ static void print_item(const char* name, unsigned char type, const char* dir) {
     if (g_long) {
         char path[128];
         struct stat st;
-        if (dir && u_join3(path, sizeof(path), dir, "/", name) == 0 &&
-            stat(path, &st) == 0) {
-            u_puts(S_ISCHR(st.st_mode) ? "c " : S_ISBLK(st.st_mode) ? "b " : type == DT_DIR ? "d " : type == DT_LNK ? "l " : "- ");
-            num(st.st_size); u_puts(" ");
+        system1_file_perm_t v;
+        if ((dir ? u_join3(path,sizeof(path),dir,"/",name) : u_copy(path,sizeof(path),name)) == 0 &&
+            stat(path,&st)==0 && file_perm(path,&v)==0) {
+            unsigned bit;char c;
+            u_puts(S_ISCHR(st.st_mode) ? "c" : S_ISBLK(st.st_mode) ? "b" : type == DT_DIR ? "d" : type == DT_LNK ? "l" : "-");
+            for(bit=0u;bit<9u;++bit){
+                c=(v.mode&(1u<<(8u-bit)))?"rwx"[bit%3u]:'-';
+                (void)write(STDOUT_FILENO,&c,1u);
+            }
+            u_puts(" ");perm_uid_name(v.uid);u_puts(" ");perm_gid_name(v.gid);u_puts(" ");
+            num(st.st_size);u_puts(" ");
         } else u_puts("? ");
     }
     u_puts(name);

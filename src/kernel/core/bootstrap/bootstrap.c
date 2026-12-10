@@ -11,6 +11,7 @@
 #include "display.h"
 #include "usermode.h"
 #include "account_core.h"
+#include "group_core.h"
 #include "process_core.h"
 #include "interrupts.h"
 
@@ -81,6 +82,8 @@ int bootstrap_start_shell(void) {
     char* serial_env[] = {"TTY=ttyS0", 0};
     int rc;
     account_core_init();
+    group_core_init();
+    fs_core_perm_init();
     klog_info("bootstrap", "System/1 Logon supervisor started");
     display_end_boot_mirror();
     tty_set_color(TTY_WHITE);

@@ -2,6 +2,7 @@
 #include "process_core.h"
 #include "posix_errno.h"
 #include "password_core.h"
+#include "group_core.h"
 #define SHADOW "/etc/shadow"
 #define ROUNDS 600000u
 typedef struct { system1_user_t user; uint32_t revision; uint8_t salt[16],hash[32]; } record_t;
@@ -89,6 +90,21 @@ int account_core_admin_auth(const char* password) {
        !find_uid(p->uid)) return -POSIX_EPERM;
     if(p->uid==0u) return 0;
     root=find_uid(0u);
-    if(world_mode || !root || !root->revision) return -POSIX_EPERM;
+    if(world_mode || !group_core_admdo_allowed() || !root || !root->revision) return -POSIX_EPERM;
     return verify(root,password) ? 0 : -POSIX_EACCES;
+}
+
+int account_core_lookup_uid(const char* name,uint32_t* uid){
+    record_t*r;if(!ready)return -POSIX_EIO;r=find_name(name);
+    if(!r)return -POSIX_ENOENT;*uid=r->user.uid;return 0;
+}
+int account_core_world(void){return world_mode;}
+uint32_t account_core_home_owner(const char* path){
+    uint32_t i; if(!ready)return 0;
+    for(i=1u;i<db.count;++i){
+        const char*p=path,*h=db.records[i].user.home;
+        while(*h&&*h==*p){++h;++p;}
+        if(!*h&&(!*p||*p=='/'))return db.records[i].user.uid;
+    }
+    return 0;
 }

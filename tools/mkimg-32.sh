@@ -72,7 +72,7 @@ cp -a "$ROOTFS_SRC_DIR" "$ROOTFS_BUILD_DIR"
 # Preserve credentials and hostname on ordinary image rebuilds. A clean
 # removes the old image, intentionally starting a new installation.
 if [[ -f "$IMG" ]]; then
-  for name in authseed shadow hostname; do
+  for name in authseed shadow hostname groups perms; do
     if "$MDIR_BIN" -i "$IMG" "::/etc/$name" >/dev/null 2>&1; then
       "$MCOPY_BIN" -o -i "$IMG" "::/etc/$name" "$ROOTFS_BUILD_DIR/etc/$name"
     fi

@@ -82,7 +82,10 @@ int posix_access(const char* path, uint32_t mode) {
     rc = fs_core_stat(path, &st);
     if (rc != FS_OK) return posix_fs_to_errno(rc);
 
-    if (st.mode == DEVFS_CHAR || st.mode == DEVFS_BLOCK) {
+    rc=fs_core_access(path,mode);
+    if(rc!=FS_OK)return posix_fs_to_errno(rc);
+
+    if ((st.mode & 0170000u) == DEVFS_CHAR || (st.mode & 0170000u) == DEVFS_BLOCK) {
         uint32_t id;
         if (mode & 1u) return -POSIX_EACCES;
         if ((mode & 4u) && fs_core_open(path, FS_O_RDONLY, &id) != FS_OK)
@@ -98,12 +101,7 @@ int posix_access(const char* path, uint32_t mode) {
         return -POSIX_EACCES;
     }
 
-    /*
-     * System/1 does not have per-file permission bits yet. Existing objects
-     * are therefore considered readable/searchable/executable; W_OK still
-     * reflects whether the active filesystem itself is writable.
-     */
-    (void)st;
+    /* A writable mode still requires a writable filesystem. */
     return 0;
 }
 

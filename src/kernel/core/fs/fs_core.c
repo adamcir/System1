@@ -5,6 +5,8 @@
 #include "posix.h"
 #include "process_core.h"
 #include "account_core.h"
+#include "group_core.h"
+#include "password_core.h"
 #include "ramfs_core.h"
 #include "vfs_core.h"
 #include "floppy_controller.h"
@@ -390,7 +392,9 @@ int fs_core_normalize_path(const char* cwd, const char* path, char* out, uint32_
             if (comp_len + 1u >= FS_NAME_CAP) {
                 return FS_ERR_INVALID;
             }
-            comp[comp_len++] = *cursor++;
+            char ch = *cursor++;
+            if (g_media_kind != FS_MEDIA_NONE && ch >= 'A' && ch <= 'Z') ch += 'a'-'A';
+            comp[comp_len++] = ch;
         }
         comp[comp_len] = '\0';
         while (*cursor == '/') {
@@ -576,42 +580,194 @@ static int fs_resolve_final_symlink(const char* full_path, char* out, uint32_t c
     return FS_ERR_INVALID;
 }
 
-/* Conservative path policy until filesystem ownership and ACLs exist. */
+/* FAT12 does not store POSIX metadata. A bounded, path-keyed side table
+ * persists explicit ownership/mode changes and newly created objects. */
+#if defined(SYSTEM1_FLOPPY_BOOT)
+#define PERM_CAP 28u /* 3956 bytes: fits FAT12's 4096-byte write buffer. */
+#else
+#define PERM_CAP 128u
+#endif
+#define PERM_FILE "/etc/perms"
+typedef struct { char path[FS_PATH_CAP]; system1_file_perm_t value; } perm_record_t;
+typedef struct { uint32_t magic; perm_record_t records[PERM_CAP]; uint8_t digest[32]; } perm_db_t;
+static perm_db_t perms;
+static int perms_ready;
 static int fs_path_under(const char* path,const char* dir) {
     while(*dir && *dir==*path){++dir;++path;}
     return !*dir && (!*path||*path=='/');
 }
-static int fs_user_allowed(const char* path,int write,int listing) {
-    system1_user_t u;
-    const char* p;
-    if(process_core_current()->uid==0u)return 1;
-    if(account_core_info(&u)<0)return 0;
+static int fs_safe_path(const char* path) {
+    const char*p;
     for(p=path;*p;++p){
-        if((unsigned char)*p<32u||*p=='\\')return 0;
-        if((*p=='.'||*p==' ') && (!p[1]||p[1]=='/'))return 0;
+        if((unsigned char)*p<32u||*p=='\\'||*p=='~')return 0;
+        if(*p==' '||(*p=='.'&&(!p[1]||p[1]=='/')))return 0;
     }
-    if(fs_path_under(path,u.home))
-        return !write || !fs_streq_local(path,u.home);
-    if(write)return fs_streq_local(path,"/dev/null")||fs_streq_local(path,"/dev/zero");
-    if(fs_path_under(path,"/bin")||fs_path_under(path,"/proc"))return 1;
-    if(listing&&(fs_streq_local(path,"/")||fs_streq_local(path,"/etc")||
-       fs_streq_local(path,"/home")||fs_streq_local(path,"/dev")))return 1;
-    return fs_streq_local(path,"/etc/motd")||fs_streq_local(path,"/etc/msh.cfg")||
-           fs_streq_local(path,"/etc/profile.msh")||fs_streq_local(path,"/etc/kernel.cfg")||
-           fs_streq_local(path,"/etc/shells")||fs_streq_local(path,"/etc/hostname")||
-           fs_streq_local(path,"/dev/null")||fs_streq_local(path,"/dev/zero")||
-           fs_streq_local(path,"/dev/rtc0");
+    return 1;
 }
-
-/* Fixed internal credential writer, authorized by the account subsystem. */
-int fs_core_store_shadow(const void* data,uint32_t size) {
+static int private_system(const char* path) {
+    return fs_streq_local(path,"/etc/shadow")||fs_streq_local(path,"/etc/authseed")||
+           fs_streq_local(path,"/etc/groups")||fs_streq_local(path,PERM_FILE)||
+           fs_streq_local(path,"/etc/authmode");
+}
+static int protected_write(const char* path) {
+    return fs_path_under(path,"/etc")||fs_path_under(path,"/bin")||
+           fs_path_under(path,"/boot")||fs_path_under(path,"/proc")||
+           fs_path_under(path,"/dev")||fs_streq_local(path,"/")||fs_streq_local(path,"/home");
+}
+int fs_core_store_metadata(const char* path,const void* data,uint32_t size) {
     uint32_t node,wrote=0;int rc;
+    if(!fs_streq_local(path,"/etc/shadow")&&!fs_streq_local(path,"/etc/groups")&&!fs_streq_local(path,PERM_FILE))
+        return FS_ERR_ACCESS;
     if(!g_root_driver||!g_root_driver->open||!g_root_driver->write)return FS_ERR_READ_ONLY;
-    rc=g_root_driver->open("/etc/shadow",FS_O_WRONLY|FS_O_CREAT|FS_O_TRUNC,&node);
+    rc=g_root_driver->open(path,FS_O_WRONLY|FS_O_CREAT|FS_O_TRUNC,&node);
     if(rc!=FS_OK)return rc;
     rc=g_root_driver->write(node,0,(const char*)data,size,&wrote);
     (void)g_root_driver->close(node);
     return rc==FS_OK&&wrote!=size?FS_ERR_INVALID:rc;
+}
+int fs_core_store_shadow(const void* data,uint32_t size){return fs_core_store_metadata("/etc/shadow",data,size);}
+void fs_core_perm_init(void){
+    fs_stat_t st;uint32_t i,n=0;uint8_t hash[32];int rc;
+    perms_ready=0;
+    rc=fs_core_stat(PERM_FILE,&st);
+    if(rc==FS_ERR_NOT_FOUND){password_wipe(&perms,sizeof(perms));perms.magic=0x31504d53u;perms_ready=1;return;}
+    if(rc!=FS_OK||st.size!=sizeof(perms)||fs_core_read_file(PERM_FILE,(char*)&perms,sizeof(perms),&n)!=FS_OK||n!=sizeof(perms))return;
+    password_sha256(&perms,sizeof(perms)-32u,hash);
+    for(i=0;i<32u;++i)if(hash[i]!=perms.digest[i])return;
+    if(perms.magic!=0x31504d53u)return;
+    for(i=0;i<PERM_CAP;++i){
+        perm_record_t*r=&perms.records[i];
+        if(r->path[FS_PATH_CAP-1]||(r->path[0]&&r->path[0]!='/')||(r->value.mode&~0777u))return;
+    }
+    perms_ready=1;
+}
+static int perm_save(void){
+    if(!fs_core_is_writable())return FS_ERR_READ_ONLY;
+    password_sha256(&perms,sizeof(perms)-32u,perms.digest);
+    return fs_core_store_metadata(PERM_FILE,&perms,sizeof(perms));
+}
+static perm_record_t* perm_find(const char* path,int create){
+    uint32_t i;perm_record_t*free_record=0;
+    for(i=0;i<PERM_CAP;++i){
+        perm_record_t*r=&perms.records[i];
+        if(!r->path[0]){if(!free_record)free_record=r;}
+        else if(fs_streq_local(path,r->path))return r;
+    }
+    return create?free_record:0;
+}
+static int raw_stat(const char*path,fs_stat_t*st){
+    return pseudo_fs_is_path(path)?pseudo_fs_stat(path,st):
+           g_root_driver&&g_root_driver->stat?g_root_driver->stat(path,st):FS_ERR_INVALID;
+}
+static void perm_value(const char*path,uint32_t type,system1_file_perm_t*out){
+    perm_record_t*r=perms_ready?perm_find(path,0):0;
+    uint32_t n=0;int dir=(type&0170000u)==FS_MODE_DIR;
+    if(r){*out=r->value;return;}
+    out->uid=account_core_home_owner(path);
+    out->gid=group_core_gid(out->uid);
+    out->mode=dir?0755u:0644u;
+    while(path[n])++n;
+    if(!dir&&n>=4u&&fs_streq_local(path+n-4u,".prg"))out->mode=0755u;
+    if(out->uid||fs_path_under(path,"/root"))out->mode=dir?0700u:0600u;
+    if(private_system(path))out->mode=0600u;
+    if(fs_path_under(path,"/dev")&&!dir){
+        out->mode=0600u;
+        if(fs_streq_local(path,"/dev/null")||fs_streq_local(path,"/dev/zero"))out->mode=0666u;
+        if(fs_streq_local(path,"/dev/rtc0"))out->mode=0444u;
+    }
+}
+static int perm_check_one(const char*path,uint32_t type,uint32_t bits){
+    system1_file_perm_t v;uint32_t uid=process_core_current()->uid,shift;
+    perm_value(path,type,&v);
+    if(uid==0u)return !(bits&1u)||((type&0170000u)==FS_MODE_DIR)||(v.mode&0111u);
+    if(!perms_ready||uid==SYSTEM1_UID_NONE||!fs_safe_path(path)||private_system(path))return 0;
+    if((bits&2u)&&protected_write(path)&&!fs_streq_local(path,"/dev/null")&&!fs_streq_local(path,"/dev/zero"))return 0;
+    shift=uid==v.uid?6u:group_core_member(uid,v.gid)?3u:0u;
+    return (((v.mode>>shift)&bits)==bits);
+}
+/* Every directory component must be searchable; parent write+search is
+ * required for creation and unlink. Symlinks are resolved before opening. */
+static int perm_walk(const char*path,uint32_t bits,int parent_only){
+    char prefix[FS_PATH_CAP];uint32_t i=0;fs_stat_t st;
+    if(process_core_current()->uid==0u && !(bits&1u))return 1;
+    if(process_core_current()->uid!=0u && (!perms_ready||!fs_safe_path(path)))return 0;
+    fs_copy_name(prefix,sizeof(prefix),path);
+    if(!perm_check_one("/",FS_MODE_DIR,1u))return 0;
+    while(prefix[i])++i;
+    if(parent_only){
+        if(protected_write(path)&&process_core_current()->uid!=0u)return 0;
+        while(i>1u&&prefix[i-1]!='/')--i;
+        prefix[i>1u?i-1u:1u]=0;
+    }
+    for(i=1u;prefix[i];++i)if(prefix[i]=='/'){
+        prefix[i]=0;
+        if(raw_stat(prefix,&st)!=FS_OK||!perm_check_one(prefix,st.mode,1u)){prefix[i]='/';return 0;}
+        prefix[i]='/';
+    }
+    if(!bits)return !private_system(prefix)||process_core_current()->uid==0u;
+    if(raw_stat(prefix,&st)!=FS_OK)return 0;
+    return perm_check_one(prefix,st.mode,bits);
+}
+static int fs_user_allowed(const char*path,int write,int listing){
+    return perm_walk(path,write?2u:listing?5u:4u,0);
+}
+static int perm_record(const char*path,const system1_file_perm_t*value){
+    perm_record_t*r,old;int rc;
+    if(!perms_ready)return FS_ERR_ACCESS;
+    if(!fs_core_is_writable())return FS_ERR_READ_ONLY;
+    r=perm_find(path,1);if(!r)return FS_ERR_NO_SPACE;
+    old=*r;fs_copy_name(r->path,sizeof(r->path),path);r->value=*value;
+    rc=perm_save();if(rc!=FS_OK){*r=old;perms_ready=0;}return rc;
+}
+static int perm_new(const char*path,uint32_t mode){
+    system1_file_perm_t v;
+    if(!perms_ready)return process_core_current()->uid==0u?FS_OK:FS_ERR_ACCESS;
+    v.uid=process_core_current()->uid;v.gid=group_core_gid(v.uid);v.mode=mode;
+    return perm_record(path,&v);
+}
+static int perm_remove(const char*path){
+    perm_record_t*r=perm_find(path,0);if(!r)return FS_OK;
+    password_wipe(r,sizeof(*r));if(perm_save()!=FS_OK){perms_ready=0;return FS_ERR_INVALID;}return FS_OK;
+}
+static int perm_resolve(const char*path,char*resolved,fs_stat_t*st){
+    char full[FS_PATH_CAP];int rc=fs_core_normalize_path(fs_core_get_cwd_path(),path,full,sizeof(full));
+    if(rc!=FS_OK)return rc;
+    if(!perm_walk(full,0u,0))return FS_ERR_ACCESS;
+    rc=fs_resolve_final_symlink(full,resolved,FS_PATH_CAP);if(rc!=FS_OK)return rc;
+    if(!perm_walk(resolved,0u,0))return FS_ERR_ACCESS;
+    return raw_stat(resolved,st);
+}
+int fs_core_get_perm(const char*path,system1_file_perm_t*out){
+    char resolved[FS_PATH_CAP];fs_stat_t st;int rc=perm_resolve(path,resolved,&st);
+    if(rc!=FS_OK)return rc;
+    perm_value(resolved,st.mode,out);return FS_OK;
+}
+int fs_core_access(const char*path,uint32_t bits){
+    char resolved[FS_PATH_CAP];fs_stat_t st;int rc=perm_resolve(path,resolved,&st);
+    if(rc!=FS_OK)return rc;
+    if(!perm_walk(resolved,bits,0))return FS_ERR_ACCESS;
+    return FS_OK;
+}
+int fs_core_chmod(const char*path,uint32_t mode){
+    char resolved[FS_PATH_CAP];fs_stat_t st;system1_file_perm_t v;int rc;
+    if(mode&~0777u)return FS_ERR_INVALID;
+    rc=perm_resolve(path,resolved,&st);if(rc!=FS_OK)return rc;
+    if(pseudo_fs_is_path(resolved)||private_system(resolved))return FS_ERR_ACCESS;
+    perm_value(resolved,st.mode,&v);
+    if(process_core_current()->uid!=0u&&(process_core_current()->uid!=v.uid||protected_write(resolved)))return FS_ERR_ACCESS;
+    v.mode=mode;return perm_record(resolved,&v);
+}
+int fs_core_chown(const char*path,uint32_t uid,uint32_t gid){
+    char resolved[FS_PATH_CAP];fs_stat_t st;system1_file_perm_t v;uint32_t me=process_core_current()->uid;int rc;
+    rc=perm_resolve(path,resolved,&st);if(rc!=FS_OK)return rc;
+    if(pseudo_fs_is_path(resolved)||private_system(resolved))return FS_ERR_ACCESS;
+    perm_value(resolved,st.mode,&v);
+    if(uid!=SYSTEM1_ID_KEEP&&uid!=v.uid&&me!=0u)return FS_ERR_ACCESS;
+    if(gid!=SYSTEM1_ID_KEEP&&!group_core_exists(gid))return FS_ERR_INVALID;
+    if(me!=0u&&(me!=v.uid||protected_write(resolved)||(gid!=SYSTEM1_ID_KEEP&&!group_core_member(me,gid))))return FS_ERR_ACCESS;
+    if(uid!=SYSTEM1_ID_KEEP)v.uid=uid;
+    if(gid!=SYSTEM1_ID_KEEP)v.gid=gid;
+    return perm_record(resolved,&v);
 }
 
 int fs_core_init_ramfs(void) {
@@ -718,13 +874,13 @@ int fs_core_change_dir(const char* path) {
         return rc;
     }
 
-    if (!fs_user_allowed(full_path,0,1)) return FS_ERR_ACCESS;
+    if (!perm_walk(full_path,1u,0)) return FS_ERR_ACCESS;
     rc = fs_resolve_final_symlink(full_path, resolved, FS_PATH_CAP);
     if (rc != FS_OK) {
         return rc;
     }
 
-    if (!fs_user_allowed(resolved,0,1)) return FS_ERR_ACCESS;
+    if (!perm_walk(resolved,1u,0)) return FS_ERR_ACCESS;
     rc = pseudo_fs_is_path(resolved) ?
          pseudo_fs_change_dir(resolved) : g_root_driver->change_dir(resolved);
     if (rc != FS_OK) {
@@ -747,10 +903,13 @@ int fs_core_make_dir(const char* path) {
     if (rc != FS_OK) {
         return rc;
     }
-    if (!fs_user_allowed(full_path,1,0)) return FS_ERR_ACCESS;
+    if (!perm_walk(full_path,3u,1)) return FS_ERR_ACCESS;
 
     if (pseudo_fs_is_path(full_path)) return FS_ERR_READ_ONLY;
-    return g_root_driver->make_dir(full_path);
+    rc=g_root_driver->make_dir(full_path);
+    if(rc==FS_OK && (rc=perm_new(full_path,0755u))!=FS_OK && g_root_driver->rmdir)
+        (void)g_root_driver->rmdir(full_path);
+    return rc;
 }
 
 int fs_core_list_dir(const char* path, fs_dirent_t* entries, uint32_t cap, uint32_t* out_count) {
@@ -828,7 +987,7 @@ int fs_core_read_file(const char* path, char* buffer, uint32_t cap, uint32_t* ou
         return rc;
     }
 
-    if (!fs_user_allowed(full_path,0,0)) return FS_ERR_ACCESS;
+    if (!perm_walk(full_path,0u,0)) return FS_ERR_ACCESS;
     if (pseudo_fs_is_path(full_path))
         return pseudo_fs_read_file(full_path, buffer, cap, out_size);
     if (g_root_driver == 0 || g_root_driver->read_file == 0) {
@@ -849,7 +1008,7 @@ int fs_core_read_file(const char* path, char* buffer, uint32_t cap, uint32_t* ou
 int fs_core_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
     char full_path[FS_PATH_CAP];
     int rc;
-    int writing = (flags & FS_O_WRONLY) || (flags & (FS_O_CREAT|FS_O_TRUNC|FS_O_APPEND));
+    uint32_t bits = ((flags & FS_O_RDONLY)?4u:0u)|((flags & FS_O_WRONLY)?2u:0u);
 
     if (path == 0 || out_node_id == 0) {
         return FS_ERR_INVALID;
@@ -860,9 +1019,10 @@ int fs_core_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
         return rc;
     }
 
-    if (!fs_user_allowed(full_path,writing,0)) return FS_ERR_ACCESS;
-    if (pseudo_fs_is_path(full_path))
-        return pseudo_fs_open(full_path, flags, out_node_id);
+    if (pseudo_fs_is_path(full_path)) {
+        if(!perm_walk(full_path,bits,0))return FS_ERR_ACCESS;
+        return pseudo_fs_open(full_path,flags,out_node_id);
+    }
     if (g_root_driver == 0 || g_root_driver->open == 0) {
         return FS_ERR_INVALID;
     }
@@ -870,15 +1030,25 @@ int fs_core_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
     {
         char resolved[FS_PATH_CAP];
 
-        if ((flags & FS_O_CREAT) != 0u) {
-            return g_root_driver->open(full_path, flags, out_node_id);
+        fs_stat_t st;
+        rc=raw_stat(full_path,&st);
+        if(rc==FS_ERR_NOT_FOUND && (flags&FS_O_CREAT)){
+            if(!perm_walk(full_path,3u,1))return FS_ERR_ACCESS;
+            rc=g_root_driver->open(full_path,flags,out_node_id);
+            if(rc==FS_OK){
+                rc=perm_new(full_path,0644u);
+                if(rc!=FS_OK){(void)g_root_driver->close(*out_node_id);if(g_root_driver->unlink)(void)g_root_driver->unlink(full_path);}
+            }
+            return rc;
         }
+        if(rc!=FS_OK)return rc;
+        if(!perm_walk(full_path,0u,0))return FS_ERR_ACCESS;
 
         rc = fs_resolve_final_symlink(full_path, resolved, FS_PATH_CAP);
         if (rc != FS_OK) {
             return rc;
         }
-        if (!fs_user_allowed(resolved,writing,0)) return FS_ERR_ACCESS;
+        if (!perm_walk(resolved,bits,0)) return FS_ERR_ACCESS;
         return g_root_driver->open(resolved, flags, out_node_id);
     }
 }
@@ -932,6 +1102,7 @@ int fs_core_stat(const char* path, fs_stat_t* out_stat) {
         return rc;
     }
 
+    if (!perm_walk(full_path,0u,0)) return FS_ERR_ACCESS;
     if (pseudo_fs_is_path(full_path)) return pseudo_fs_stat(full_path, out_stat);
     if (g_root_driver == 0 || g_root_driver->stat == 0) {
         return FS_ERR_INVALID;
@@ -943,7 +1114,10 @@ int fs_core_stat(const char* path, fs_stat_t* out_stat) {
         if (rc != FS_OK) {
             return rc;
         }
-        return g_root_driver->stat(resolved, out_stat);
+        if(!perm_walk(resolved,0u,0))return FS_ERR_ACCESS;
+        rc=g_root_driver->stat(resolved,out_stat);
+        if(rc==FS_OK){system1_file_perm_t v;perm_value(resolved,out_stat->mode,&v);out_stat->mode|=v.mode;}
+        return rc;
     }
 }
 
@@ -968,14 +1142,15 @@ int fs_core_unlink(const char* path) {
     if (rc != FS_OK) {
         return rc;
     }
-    if (!fs_user_allowed(full_path,1,0)) return FS_ERR_ACCESS;
+    if (!perm_walk(full_path,3u,1)) return FS_ERR_ACCESS;
 
     if (pseudo_fs_is_path(full_path)) return FS_ERR_READ_ONLY;
     if (g_root_driver == 0 || g_root_driver->unlink == 0) {
         return FS_ERR_READ_ONLY;
     }
 
-    return g_root_driver->unlink(full_path);
+    rc=g_root_driver->unlink(full_path);
+    return rc==FS_OK?perm_remove(full_path):rc;
 }
 
 int fs_core_rmdir(const char* path) {
@@ -984,10 +1159,11 @@ int fs_core_rmdir(const char* path) {
     if (!path || !g_root_driver || !g_root_driver->rmdir) return FS_ERR_READ_ONLY;
     rc = fs_core_normalize_path(fs_core_get_cwd_path(), path, full_path, FS_PATH_CAP);
     if (rc != FS_OK) return rc;
-    if (!fs_user_allowed(full_path,1,0)) return FS_ERR_ACCESS;
+    if (!perm_walk(full_path,3u,1)) return FS_ERR_ACCESS;
     if (full_path[0] == '/' && full_path[1] == '\0') return FS_ERR_INVALID;
     if (pseudo_fs_is_path(full_path)) return FS_ERR_READ_ONLY;
-    return g_root_driver->rmdir(full_path);
+    rc=g_root_driver->rmdir(full_path);
+    return rc==FS_OK?perm_remove(full_path):rc;
 }
 
 int fs_core_readlink(const char* path, char* buffer, uint32_t cap, uint32_t* out_size) {
@@ -1031,11 +1207,12 @@ int fs_core_symlink(const char* target, const char* linkpath) {
     if (rc != FS_OK) {
         return rc;
     }
-    if (!fs_user_allowed(full_path,1,0)) return FS_ERR_ACCESS;
+    if (!perm_walk(full_path,3u,1)) return FS_ERR_ACCESS;
     if (g_root_driver == 0 || g_root_driver->open == 0 || g_root_driver->write == 0) {
         return FS_ERR_READ_ONLY;
     }
 
+    { fs_stat_t st; if(raw_stat(full_path,&st)==FS_OK)return FS_ERR_EXISTS; }
     for (i = 0u; i < FS_SYMLINK_PREFIX_LEN; ++i) {
         data[i] = FS_SYMLINK_PREFIX[i];
     }
@@ -1054,7 +1231,10 @@ int fs_core_symlink(const char* target, const char* linkpath) {
     if (rc != FS_OK) {
         return rc;
     }
-    return (written == FS_SYMLINK_PREFIX_LEN + target_len) ? FS_OK : FS_ERR_INVALID;
+    if(written!=FS_SYMLINK_PREFIX_LEN+target_len)return FS_ERR_INVALID;
+    rc=perm_new(full_path,0777u);
+    if(rc!=FS_OK&&g_root_driver->unlink)(void)g_root_driver->unlink(full_path);
+    return rc;
 }
 
 void fs_core_get_stats(fs_core_stats_t* out_stats) {

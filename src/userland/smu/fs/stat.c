@@ -1,6 +1,6 @@
 #include "system1/stat.h"
 #include "system1/unistd.h"
-#include "../common/uutil.h"
+#include "../system/permutil.h"
 
 static void put_uint(unsigned value) {
     char digits[10];
@@ -41,6 +41,7 @@ int main(int argc, char** argv, char** envp) {
 
     for (i = 1; i < argc; ++i) {
         struct stat st;
+        system1_file_perm_t v;
 
         if (stat(argv[i], &st) < 0) {
             u_err("stat: cannot stat ");
@@ -57,6 +58,12 @@ int main(int argc, char** argv, char** envp) {
         u_puts("\n  Size: ");
         put_uint(st.st_size);
         u_puts(" bytes\n");
+        if(file_perm(argv[i],&v)==0){
+            unsigned i;char c;
+            u_puts("  Mode: 0");
+            for(i=3u;i>0u;--i){c=(char)('0'+((v.mode>>((i-1u)*3u))&7u));(void)write(STDOUT_FILENO,&c,1u);}
+            u_puts("  Owner: ");perm_uid_name(v.uid);u_puts("  Group: ");perm_gid_name(v.gid);u_puts("\n");
+        }
     }
 
     return rc;

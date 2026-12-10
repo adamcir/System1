@@ -2,6 +2,7 @@
 #define SYSTEM1_COMMON_FS_CORE_H
 
 #include "types.h"
+#include "system1/permissions.h"
 
 #ifndef SYSTEM1_FS_SHARED_DECLS
 #define SYSTEM1_FS_SHARED_DECLS
@@ -76,6 +77,12 @@ typedef struct {
 #define FS_ERR_ACCESS -9
 int fs_core_init(void);
 int fs_core_store_shadow(const void* data,uint32_t size);
+int fs_core_store_metadata(const char* path,const void* data,uint32_t size);
+void fs_core_perm_init(void);
+int fs_core_get_perm(const char* path,system1_file_perm_t* out);
+int fs_core_chmod(const char* path,uint32_t mode);
+int fs_core_chown(const char* path,uint32_t uid,uint32_t gid);
+int fs_core_access(const char* path,uint32_t bits);
 int fs_core_init_ramfs(void);
 int fs_core_mount_boot_media(void);
 void fs_core_set_boot_context(uint32_t boot_magic, uint32_t boot_info_ptr);

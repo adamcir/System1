@@ -6,6 +6,7 @@
 #include "system1/unistd.h"
 #include "system1/task.h"
 #include "system1/user.h"
+#include "system1/permissions.h"
 
 static int posix_result(int rc) {
     if (rc < 0) {
@@ -233,3 +234,12 @@ int admdo_exec(const char* path, char* const argv[], char* root_password) {
         (uint32_t)(uintptr_t)path,(uint32_t)(uintptr_t)argv,
         (uint32_t)(uintptr_t)root_password,0u));
 }
+
+int group_list(system1_group_t*out,unsigned cap){return posix_result(system1_syscall(SYS_GROUP_LIST,(uint32_t)(uintptr_t)out,cap,0,0));}
+int group_info(const char*user,system1_membership_t*out){return posix_result(system1_syscall(SYS_GROUP_INFO,(uint32_t)(uintptr_t)user,(uint32_t)(uintptr_t)out,0,0));}
+int group_add(const char*name){return posix_result(system1_syscall(SYS_GROUP_ADD,(uint32_t)(uintptr_t)name,0,0,0));}
+int group_change(const char*user,const char*group,unsigned op){return posix_result(system1_syscall(SYS_GROUP_CHANGE,(uint32_t)(uintptr_t)user,(uint32_t)(uintptr_t)group,op,0));}
+int file_perm(const char*path,system1_file_perm_t*out){return posix_result(system1_syscall(SYS_FILE_PERM,(uint32_t)(uintptr_t)path,(uint32_t)(uintptr_t)out,0,0));}
+int file_chmod(const char*path,unsigned mode){return posix_result(system1_syscall(SYS_FILE_CHMOD,(uint32_t)(uintptr_t)path,mode,0,0));}
+int file_chown(const char*path,unsigned uid,unsigned gid){return posix_result(system1_syscall(SYS_FILE_CHOWN,(uint32_t)(uintptr_t)path,uid,gid,0));}
+int admdo_allowed(void){return posix_result(system1_syscall(SYS_ADMDO_ALLOWED,0,0,0,0));}

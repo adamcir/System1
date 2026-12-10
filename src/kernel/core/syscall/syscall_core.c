@@ -3,6 +3,7 @@
 #include "posix.h"
 #include "process_core.h"
 #include "account_core.h"
+#include "group_core.h"
 #include "password_core.h"
 #include "interrupts.h"
 #include "usermode.h"
@@ -72,6 +73,31 @@ void syscall_core_init(void) {
 int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     (void)a3;
     if (!user_args_valid(nr, a0, a1, a2)) return -POSIX_EINVAL;
+    if(nr==SYS_ADMDO_ALLOWED)return group_core_admdo_allowed();
+    if(nr==SYS_GROUP_LIST){
+        if(!a1||a1>SYSTEM1_GROUP_CAP||!user_span(a0,a1*sizeof(system1_group_t)))return -POSIX_EINVAL;
+        return group_core_list((system1_group_t*)(uintptr_t)a0,a1);
+    }
+    if(nr==SYS_GROUP_INFO){
+        if(!user_path(a0)||!user_span(a1,sizeof(system1_membership_t)))return -POSIX_EINVAL;
+        return group_core_info((const char*)(uintptr_t)a0,(system1_membership_t*)(uintptr_t)a1);
+    }
+    if(nr==SYS_GROUP_ADD)return user_path(a0)?group_core_add((const char*)(uintptr_t)a0):-POSIX_EINVAL;
+    if(nr==SYS_GROUP_CHANGE){
+        if(!user_path(a0)||!user_path(a1))return -POSIX_EINVAL;
+        return group_core_change((const char*)(uintptr_t)a0,(const char*)(uintptr_t)a1,a2);
+    }
+    if(nr==SYS_FILE_PERM||nr==SYS_FILE_CHMOD||nr==SYS_FILE_CHOWN){
+        int rc;
+        if(process_core_current()->uid==SYSTEM1_UID_NONE)return -POSIX_EPERM;
+        if(!user_path(a0))return -POSIX_EINVAL;
+        if(nr==SYS_FILE_PERM){
+            if(!user_span(a1,sizeof(system1_file_perm_t)))return -POSIX_EINVAL;
+            rc=fs_core_get_perm((const char*)(uintptr_t)a0,(system1_file_perm_t*)(uintptr_t)a1);
+        }else if(nr==SYS_FILE_CHMOD)rc=fs_core_chmod((const char*)(uintptr_t)a0,a1);
+        else rc=fs_core_chown((const char*)(uintptr_t)a0,a1,a2);
+        return rc==FS_OK?0:-fs_core_to_errno(rc);
+    }
     if (nr == SYS_ADMDO_EXEC) {
         char* secret=(char*)(uintptr_t)a2;
         uint32_t n=0u;

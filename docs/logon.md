@@ -159,7 +159,7 @@ group or permanent elevation flag. Admin Do is an SMU program at /bin/admdo.prg:
     admdo passwd adam
     admdo reboot
 
-Non-root callers must authenticate using the **root password**, not their own.
+Non-root callers must belong to admdoers AND authenticate using the **root password**, not their own.
 Root must first set a password using passwd; passwordless root cannot authorize
 other accounts. An already logged-in root may run admdo without authentication.
 The password is read from the terminal without echo and is never an argument or
@@ -171,16 +171,86 @@ environment. Its descendants inherit UID 0 as with normal root execution.
 Only canonical /bin/name.prg paths are supported. Shell redirections outside
 admdo are still performed with the invoking user's permissions.
 
-This is root-password authorization, not a sudoers implementation. Anyone who
+This is a fixed admdoers group policy with root-password authorization, not a full sudoers implementation. Anyone who
 knows root's password can also log in as root; do not share it with untrusted
 users. The existing VFS path policy and terminal isolation are still incomplete,
 so this is not a hardened privilege boundary. In particular untrusted processes
 on the same terminal may intercept input; use only trusted programs.
 
 Smoke test: on a fresh image log in as root, run passwd, logout and log in as
-guest. Verify hostname WARE fails without admdo, then run admdo hostname WARE
+guest. Verify admdo hostname WARE is denied before granting membership. From root run usermod -aG admdoers guest; return to guest. Verify hostname WARE fails without admdo, then run admdo hostname WARE
 with an incorrect password (must fail) and with the root password (must work on
 writable media, or until reboot on ISO). Run admdo whoami (root) followed by
 whoami (guest). Verify admdo is denied when root has no password. WORLD mode
 still has only the passwordless root account; no new users or credentials can
 be created there. No QEMU flags are changed.
+
+## Groups and discretionary file permissions
+
+Root remains the only administrator (UID 0). Default groups: root GID 0,
+users GID 1, admdoers GID 2. New non-root accounts have primary group users;
+no user belongs to admdoers by default. Only UID 0 can create groups or
+change membership. GID 0 cannot be assigned to non-root users. The admdoers
+group must be supplementary. There are 16 group slots. Membership is keyed by
+UID and consulted live by the kernel, so revocation affects subsequent checks
+without requiring logout. It does not kill already elevated commands.
+
+    groupadd developers
+    usermod -aG developers adam
+    usermod -g developers adam
+    usermod -aG admdoers adam
+    gpasswd -d adam admdoers
+    groups adam
+    id
+
+With root logged in, set a password using passwd before delegating admdo.
+A normal account cannot grant itself access, even if it knows its own password.
+Because passwordless root remains supported, access to the console must be
+trusted; set a root password if you need to prevent direct root login.
+
+File permissions are owner/group/other rwx bits. Default new files are 0644
+and directories 0755 (fixed defaults, not configurable umask). New objects
+record the creating UID and primary GID. Existing objects without explicit
+metadata infer owner from /home/<account> and otherwise root; existing homes
+are private by default, ordinary system files 0644, directories and system
+.prg files 0755. Owner or root can chmod; root can change ownership and the
+owner can change group to one of their own groups. Root bypasses ordinary
+permission checks, but executable programs still need an execute bit. Open
+checks read/write mode and directory traversal; creation/removal requires
+parent write and search access. Already open descriptors retain access.
+
+    mkdir /shared
+    chown root:developers /shared
+    chmod 770 /shared
+    ls -l /shared
+    stat /shared
+    chmod g+w /shared/file.txt
+
+chmod supports octal and one symbolic clause (u+x, g+w, o-r, a=rx, +x).
+There is no recursive chmod/chown, setuid/setgid/sticky bit, ACL, configurable
+umask, Linux-compatible stat UID/GID ABI, or group deletion. file_perm is the
+separate syscall for retrieving ownership/mode. System paths (/bin, /etc,
+/boot and virtual devices) retain additional non-root write restrictions;
+credential files and raw devices remain protected. This is intentionally a
+restricted Linux-style DAC implementation, not full POSIX or a secure sandbox.
+
+FAT12 persists groups and per-path permissions in /etc/groups and /etc/perms.
+The floppy table allows 28 explicit records including newly created files and
+directories; default inferred metadata consumes no entries. This fits the
+4096-byte FAT12 write buffer. The ISO kernel table has 128 slots, but ISO media
+is read-only and chmod/chown cannot persist or modify it. Group edits on ISO
+are volatile. Databases include checksums, not signatures or journaling.
+Offline editing and image rebuilding can invalidate path metadata; normal floppy
+rebuilds preserve the databases, not necessarily every user file. Back up the
+image before rebuilding or cleaning. FAT12 no longer guesses names from an
+unrelated short alias, to prevent path metadata bypass; use actual long names
+reported by the filesystem. File metadata is path-based, not inode-based.
+
+Smoke test: grant and revoke admdoers membership while adam is logged in on the
+other terminal, test admdo with wrong and correct root passwords, verify root
+and adam have distinct whoami. Set /shared to root:developers 0770 and verify a
+member can create/read/write, a non-member cannot, and chmod 0400 prevents writes
+by the owner. Verify owner can chmod but cannot chown to another user, and no
+ordinary account can write /etc/groups, /etc/perms or /bin. Reboot the same
+floppy image and check membership and permissions persist. Run the tests on
+all three boot profiles. Full builds and QEMU integration are not yet verified.
