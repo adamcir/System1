@@ -48,7 +48,7 @@ static int shell_is_option(const char* arg) {
 }
 
 static int shell_is_directory_mode(uint32_t mode) {
-    return (int)((mode & FS_MODE_DIR) == FS_MODE_DIR);
+    return (int)((mode & 0170000u) == FS_MODE_DIR);
 }
 
 static int shell_is_space(char c) {

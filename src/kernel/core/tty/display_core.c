@@ -20,8 +20,10 @@ void display_get_cursor(uint16_t* r, uint16_t* c) {
     if (active_display) active_display->get_cursor(r,c);
     else { if (r) *r=0; if (c) *c=0; }
 }
+int display_has_driver(void) { return active_display != 0; }
+void display_device_putc(char c) { if (active_display) active_display->putc(c); }
 void display_putc(char c) {
-    if (active_display) active_display->putc(c);
+    display_device_putc(c);
     smod_serial_write(c);
 }
 void display_puts(const char* s) {

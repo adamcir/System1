@@ -2,6 +2,7 @@
 #include "platform.h"
 #include "fd_core.h"
 #include "fs_core.h"
+#include "devfs.h"
 #include "interrupts.h"
 #include "process_core.h"
 #include "signals.h"
@@ -80,6 +81,18 @@ int posix_access(const char* path, uint32_t mode) {
 
     rc = fs_core_stat(path, &st);
     if (rc != FS_OK) return posix_fs_to_errno(rc);
+
+    if (st.mode == DEVFS_CHAR || st.mode == DEVFS_BLOCK) {
+        uint32_t id;
+        if (mode & 1u) return -POSIX_EACCES;
+        if ((mode & 4u) && fs_core_open(path, FS_O_RDONLY, &id) != FS_OK)
+            return -POSIX_EACCES;
+        if (mode & 4u) (void)fs_core_close(id);
+        if ((mode & 2u) && fs_core_open(path, FS_O_WRONLY, &id) != FS_OK)
+            return -POSIX_EACCES;
+        if (mode & 2u) (void)fs_core_close(id);
+        return 0;
+    }
 
     if ((mode & 2u) != 0u && fs_core_is_writable() == 0u) {
         return -POSIX_EACCES;

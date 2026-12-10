@@ -109,6 +109,7 @@ static int smod_register_rtc(smod_rtc_read_t read_time) {
     pending_rtc = read_time;
     return 0;
 }
+int smod_serial_available(void) { return active_uart != 0; }
 void smod_serial_write(char value) {
     if (active_uart) active_uart(value);
 }

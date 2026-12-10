@@ -379,3 +379,18 @@ System/1 also exposes `sync()`. Current storage backends are synchronous:
 FAT12 commits each mutation immediately, RAMFS has no backing store, and
 ISO9660 is read-only. The syscall is kept as the stable POSIX-facing API for
 future writeback caches.
+
+## Device filesystem (DevFS)
+
+`/dev` is a virtual directory backed by a kernel device registry, not by placeholder files on disk. A device is registered with its read/write/size operations; unsupported access fails. Driver-backed devices are registered after boot hardware initialization, only when their backend is available.
+
+- `null`, `zero`: software devices (read/write).
+- `kmsg`: write messages to the actual kernel logger (write only).
+- `tty`, `console`: active terminal (read requires keyboard input; write routes to display/serial).
+- `vga0`: direct text output to the registered display driver (write only).
+- `ttyS0`: active COM1 transmitter (write only; RX not implemented).
+- `kbd0`: queued input key codes as bytes (read only; zero bytes if no event).
+- `rtc0`: date/time from a working RTC driver, as YYYY-MM-DD HH:MM:SS followed by newline (read only).
+- `fd0` or `ram0`: the existing boot-media block backend (read only, including unaligned byte reads). GRUB's memory-backed ISO is not a physical CD drive. Raw writes are disabled to protect the mounted filesystem.
+
+For example: `ls /dev`, `write /dev/vga0 Hello`, `write /dev/kmsg Test`, `cat /dev/rtc0`. Driver registration is not a general PCI/USB hardware scan. Other devices can use the internal `devfs_register()` API; the external SMOD ABI is unchanged.

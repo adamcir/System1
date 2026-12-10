@@ -1,6 +1,7 @@
 #include "bootstrap.h"
 
 #include "fs_core.h"
+#include "devfs.h"
 #include "klog.h"
 #include "module.h"
 #include "posix.h"
@@ -14,6 +15,7 @@ int bootstrap_init(uint32_t boot_magic, uint32_t boot_info_ptr) {
     process_init();
     klog_info("system", "Copyright (c) 2026 Adam Cir (Adava), Adava Software, Adava Development.");
     klog_info("bootstrap", "Kernel Bootstrap started");
+    devfs_init();
     syscall_init();
 
     /* VFS smoke test: devfs and procfs are live virtual mounts, not files
@@ -39,9 +41,9 @@ int bootstrap_init(uint32_t boot_magic, uint32_t boot_info_ptr) {
             fs_core_open("/dev/null", FS_O_WRONLY, &id) == FS_OK &&
             fs_core_write(id, 0u, "ok", 2u, &wrote) == FS_OK &&
             wrote == 2u &&
-            fs_core_open("/dev/tty", FS_O_WRONLY, &id) == FS_OK &&
-            fs_core_write(id, 0u, "", 0u, &wrote) == FS_OK &&
-            wrote == 0u &&
+            (devfs_lookup("tty") < 0 ||
+             (fs_core_open("/dev/tty", FS_O_WRONLY, &id) == FS_OK &&
+              fs_core_write(id, 0u, "", 0u, &wrote) == FS_OK && wrote == 0u)) &&
             fs_core_open("/dev/kmsg", FS_O_WRONLY, &id) == FS_OK &&
             fs_core_write(id, 0u, "devfs write verified", 20u, &wrote) == FS_OK &&
             wrote == 20u) {

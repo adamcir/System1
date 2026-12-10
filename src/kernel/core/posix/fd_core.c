@@ -2,6 +2,7 @@
 #include "platform.h"
 #include "fs_core.h"
 #include "pseudo_fs.h"
+#include "devfs.h"
 #include "input.h"
 #include "signals.h"
 #include "posix.h"
@@ -451,11 +452,12 @@ static int fd_is_terminal(const fd_description_t* desc) {
     if (desc->kind == FD_KIND_TTY_IN || desc->kind == FD_KIND_TTY_OUT) return 1;
     if (desc->kind != FD_KIND_VFS || !PSEUDO_IS_FD(desc->node_id)) return 0;
     id = desc->node_id & ~PSEUDO_FD_TAG;
-    return id == 2u || id == 3u;
+    return devfs_is_terminal(id);
 }
 static int fd_terminal_input(const fd_description_t* desc) {
     return desc && (desc->kind == FD_KIND_TTY_IN ||
-        (desc->kind == FD_KIND_VFS && fd_is_terminal(desc)));
+        (desc->kind == FD_KIND_VFS && fd_is_terminal(desc) &&
+         (desc->flags & FS_O_RDWR) != FS_O_WRONLY));
 }
 
 int fd_core_isatty(int fd) {
@@ -529,7 +531,9 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
     }
 
     if (request == 0x5305u) {
-        if (desc->kind != FD_KIND_TTY_OUT) return -POSIX_ENOTTY;
+        if (desc->kind != FD_KIND_TTY_OUT &&
+            (desc->kind != FD_KIND_VFS || (desc->flags & FS_O_RDWR) == FS_O_RDONLY))
+            return -POSIX_ENOTTY;
         tty_clear();
         tty_set_color(TTY_WHITE);
         return 0;

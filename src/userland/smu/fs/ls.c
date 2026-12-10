@@ -18,7 +18,7 @@ static void print_item(const char* name, unsigned char type, const char* dir) {
         struct stat st;
         if (dir && u_join3(path, sizeof(path), dir, "/", name) == 0 &&
             stat(path, &st) == 0) {
-            u_puts(type == DT_DIR ? "d " : type == DT_LNK ? "l " : "- ");
+            u_puts(S_ISCHR(st.st_mode) ? "c " : S_ISBLK(st.st_mode) ? "b " : type == DT_DIR ? "d " : type == DT_LNK ? "l " : "- ");
             num(st.st_size); u_puts(" ");
         } else u_puts("? ");
     }
@@ -46,8 +46,8 @@ static int list_path(const char* path, int header) {
         u_err("ls: cannot access "); u_err(path); u_err("\n"); return 1;
     }
     if (header) { u_puts(path); u_puts(":\n"); }
-    if ((st.st_mode & S_IFDIR) == S_IFDIR && !g_dir_only) return list_dir(path);
-    print_item(path, (st.st_mode & S_IFDIR) == S_IFDIR ? DT_DIR : DT_REG, 0);
+    if (S_ISDIR(st.st_mode) && !g_dir_only) return list_dir(path);
+    print_item(path, S_ISDIR(st.st_mode) ? DT_DIR : DT_REG, 0);
     return 0;
 }
 int main(int argc, char** argv, char** envp) {
