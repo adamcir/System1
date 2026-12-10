@@ -29,6 +29,8 @@ typedef struct {
 typedef struct {
     fd_entry_t entries[POSIX_FD_CAP];
     uint8_t initialized;
+    /* Per-process colors: cloned descriptors do not share color settings. */
+    uint8_t tty_color, serial_color;
 } fd_table_t;
 
 void fd_core_init(void);

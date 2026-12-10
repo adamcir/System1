@@ -30,6 +30,26 @@ static fd_description_t g_descriptions[POSIX_OFD_CAP];
 static uint8_t g_descriptions_initialized;
 static uint16_t g_tty_line_row;
 static uint16_t g_tty_line_col;
+static uint8_t g_serial_color = 0xffu;
+static int fd_is_terminal(const fd_description_t* desc);
+static int fd_serial_terminal(const fd_description_t* desc);
+static void fd_serial_text(const char* s);
+
+static void fd_apply_color(int serial, uint8_t c, int force) {
+    if (serial) {
+        static const char* const ansi[] = {
+            "\033[30m", "\033[34m", "\033[32m", "\033[36m",
+            "\033[31m", "\033[35m", "\033[33m", "\033[37m",
+            "\033[90m", "\033[94m", "\033[92m", "\033[96m",
+            "\033[91m", "\033[95m", "\033[93m", "\033[97m"
+        };
+        if (force || g_serial_color != c) {
+            fd_serial_text(ansi[c]);
+            g_serial_color = c;
+        }
+    } else tty_set_color((tty_color_t)c);
+}
+
 
 static void fd_description_zero(fd_description_t* desc) {
     desc->used = 0u;
@@ -61,6 +81,8 @@ void fd_core_table_reset(fd_table_t* table) {
     if (table == 0) return;
     for (i = 0u; i < POSIX_FD_CAP; ++i) fd_zero_entry(&table->entries[i]);
     table->initialized = 0u;
+    table->tty_color = (uint8_t)TTY_WHITE;
+    table->serial_color = (uint8_t)TTY_WHITE;
 }
 
 static int fd_alloc_description(fd_kind_t kind, uint32_t node_id,
@@ -340,7 +362,8 @@ int fd_core_write(int fd, const void* buffer, uint32_t count) {
     fd_description_t* desc;
     uint32_t written = 0u;
     uint32_t i;
-    int rc;
+    int rc, serial = 0, terminal = 0;
+    uint8_t selected = (uint8_t)TTY_WHITE;
 
     fd_core_ensure_init();
     table = fd_current_table();
@@ -349,23 +372,14 @@ int fd_core_write(int fd, const void* buffer, uint32_t count) {
     if (desc == 0 || buffer == 0) return -POSIX_EBADF;
     if (count == 0u) return 0;
 
+    /* TIOCSCOLOR selects the process's output color until changed again.
+       stderr is temporarily red; never reset stdout before each write. */
     if (desc->kind == FD_KIND_TTY_OUT) {
         const char* bytes = (const char*)buffer;
-
-        /*
-         * System/1 terminal convention:
-         *   stdout and ordinary TTY descriptors -> white
-         *   stderr (fd 2)                       -> red
-         *
-         * Always restore white after the write so an error cannot leak its
-         * color into the MultiShell prompt or the next program.
-         */
-        if (fd == POSIX_STDERR_FILENO) tty_set_color(TTY_RED);
-        else tty_set_color(TTY_WHITE);
-
+        selected = table->tty_color;
+        fd_apply_color(0, fd == POSIX_STDERR_FILENO ? TTY_RED : selected, 0);
         for (i = 0u; i < count; ++i) tty_putc(bytes[i]);
-
-        tty_set_color(TTY_WHITE);
+        if (fd == POSIX_STDERR_FILENO) fd_apply_color(0, selected, 0);
         return (int)count;
     }
 
@@ -379,8 +393,15 @@ int fd_core_write(int fd, const void* buffer, uint32_t count) {
         desc->offset = file_size;
     }
 
+    terminal = fd_is_terminal(desc);
+    if (terminal) {
+        serial = fd_serial_terminal(desc);
+        selected = serial ? table->serial_color : table->tty_color;
+        fd_apply_color(serial, fd == POSIX_STDERR_FILENO ? TTY_RED : selected, 0);
+    }
     rc = fs_core_write(desc->node_id, desc->offset,
                        (const char*)buffer, count, &written);
+    if (terminal && fd == POSIX_STDERR_FILENO) fd_apply_color(serial, selected, 0);
     if (rc != FS_OK) return fd_to_errno(rc);
 
     desc->offset += written;
@@ -534,16 +555,11 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
     }
 
     if (request == 0x5301u) {
+        int serial = fd_serial_terminal(desc);
         if (arg > (uint32_t)TTY_WHITE) return -POSIX_EINVAL;
-        if (fd_serial_terminal(desc)) {
-            static const char* const ansi[] = {
-                "\033[30m", "\033[34m", "\033[32m", "\033[36m",
-                "\033[31m", "\033[35m", "\033[33m", "\033[37m",
-                "\033[90m", "\033[94m", "\033[92m", "\033[96m",
-                "\033[91m", "\033[95m", "\033[93m", "\033[97m"
-            };
-            fd_serial_text(ansi[arg]);
-        } else tty_set_color((tty_color_t)arg);
+        if (serial) table->serial_color = (uint8_t)arg;
+        else table->tty_color = (uint8_t)arg;
+        fd_apply_color(serial, (uint8_t)arg, 1);
         return 0;
     }
 
@@ -585,9 +601,14 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
         }
         if (line->cursor > line->len) return -POSIX_EINVAL;
 
-        if (fd_serial_terminal(desc)) fd_serial_redraw(line);
-        else tty_line_redraw(line->buffer, line->len, line->cursor,
+        if (fd_serial_terminal(desc)) {
+            fd_apply_color(1, table->serial_color, 0);
+            fd_serial_redraw(line);
+        } else {
+            fd_apply_color(0, table->tty_color, 0);
+            tty_line_redraw(line->buffer, line->len, line->cursor,
                              g_tty_line_row, g_tty_line_col);
+        }
         return 0;
     }
 
@@ -595,8 +616,15 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
         if (desc->kind != FD_KIND_TTY_OUT &&
             (desc->kind != FD_KIND_VFS || (desc->flags & FS_O_RDWR) == FS_O_RDONLY))
             return -POSIX_ENOTTY;
-        if (fd_serial_terminal(desc)) fd_serial_text("\033[0m\033[2J\033[H");
-        else { tty_clear(); tty_set_color(TTY_WHITE); }
+        if (fd_serial_terminal(desc)) {
+            fd_serial_text("\033[0m\033[2J\033[H");
+            table->serial_color = (uint8_t)TTY_WHITE;
+            fd_apply_color(1, table->serial_color, 1);
+        } else {
+            tty_clear();
+            table->tty_color = (uint8_t)TTY_WHITE;
+            fd_apply_color(0, table->tty_color, 0);
+        }
         return 0;
     }
 

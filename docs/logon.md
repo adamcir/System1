@@ -283,3 +283,5 @@ and open /dev/ttyS0 as root; verify an independent Logon on COM1, logout from
 one session, and verify the other remains running. Check relative lookup from
 /dev as well as /dev/../dev/ttyS0. On physical media /BIN/SYSLOGON.PRG and
 /bin/syslogon.prg still normalize identically.
+
+Terminal color fix: TIOCSCOLOR now persists in each process's descriptor table, separately for VGA and COM1. Writes use the selected color rather than forcing white. stderr temporarily selects red and restores the selected color. New processes start white; redirected regular files do not get color control sequences. Test `ls -la /`, `ls /bin`, and `ls --color=never /` on VGA and COM1.
