@@ -1288,6 +1288,38 @@ static void shell_cmd_exec(char** argv, uint32_t argc) {
     }
 }
 
+/* Resolve external SPRG programs without shadowing recovery builtins.
+ * Explicit paths are never searched in /bin. Bare names use /bin.
+ */
+static int shell_run_external(char** argv, uint32_t argc) {
+    char path[FS_PATH_CAP];
+    char* child_argv[SHELL_ARGV_MAX + 1u];
+    const char* name = argv[0];
+    uint32_t len = shell_strlen(name), i, prefix = 5u;
+    int rc;
+    for (i = 0u; i < len; ++i) {
+        if (name[i] == '/') { prefix = 0u; break; }
+    }
+    if (prefix + len >= sizeof(path)) {
+        shell_print_usage(name, "path too long");
+        return 1;
+    }
+    if (prefix != 0u) shell_memcpy(path, "/bin/", prefix);
+    shell_memcpy(path + prefix, name, len + 1u);
+    for (i = 0u; i < argc; ++i) child_argv[i] = argv[i];
+    child_argv[argc] = 0;
+    rc = posix_execve(path, child_argv, 0);
+    if (rc == -POSIX_ENOENT &&
+        !(len >= 4u && shell_streq(name + len - 4u, ".prg")) &&
+        prefix + len + 4u < sizeof(path)) {
+        shell_memcpy(path + prefix + len, ".prg", 5u);
+        rc = posix_execve(path, child_argv, 0);
+    }
+    if (rc == -POSIX_ENOENT) return 0;
+    if (rc < 0) shell_print_posix_path_error(name, path, rc);
+    return 1;
+}
+
 static void shell_print_prompt(void) {
     tty_set_color(TTY_WHITE);
     tty_puts("kernel:");
@@ -1434,6 +1466,8 @@ void shell_core_run(void) {
             shell_cmd_mmstat();
             continue;
         }
+
+        if (shell_run_external(argv, argc)) continue;
 
         tty_set_color(TTY_RED);
         tty_puts("kernel: command not found: ");
