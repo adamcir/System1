@@ -18,7 +18,7 @@ CFLAGS := -ffreestanding -fno-pic -fno-pie -fno-stack-protector -nostdlib -nostd
 
 SMU_FS_COMMANDS := cat ls mkdir pwd rm touch ln readlink write stat
 SMU_CORE_COMMANDS := echo help history clear sleep true false
-SMU_SYSTEM_COMMANDS := kconfig reboot shutdown sync ps top kill killall renice spawn
+SMU_SYSTEM_COMMANDS := kconfig reboot shutdown sync ps top kill killall renice spawn syslogon whoami id users useradd
 SMU_EDITOR_COMMANDS := adatext
 SMU_COMMANDS := $(SMU_FS_COMMANDS) $(SMU_CORE_COMMANDS) $(SMU_SYSTEM_COMMANDS) $(SMU_EDITOR_COMMANDS)
 
@@ -45,7 +45,7 @@ $(BUILD_DIR):
 $(BUILD_DIR)/crt0.o: crt0.$(ARCH).S | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
-$(BUILD_DIR)/unistd.o: $(ROOT_DIR)/src/lib/user/unistd.c $(ROOT_DIR)/include/system1/task.h | $(BUILD_DIR)
+$(BUILD_DIR)/unistd.o: $(ROOT_DIR)/src/lib/user/unistd.c $(ROOT_DIR)/include/system1/task.h $(ROOT_DIR)/include/system1/user.h | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/syscall.o: $(ROOT_DIR)/src/lib/user/syscall.c | $(BUILD_DIR)

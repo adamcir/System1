@@ -10,6 +10,9 @@
 #include "tty.h"
 #include "display.h"
 #include "usermode.h"
+#include "account_core.h"
+#include "process_core.h"
+#include "interrupts.h"
 
 int bootstrap_init(uint32_t boot_magic, uint32_t boot_info_ptr) {
     (void)boot_magic;
@@ -58,81 +61,44 @@ int bootstrap_init(uint32_t boot_magic, uint32_t boot_info_ptr) {
 }
 
 
-static void bootstrap_copy_string(char* dst, uint32_t cap, const char* src) {
-    uint32_t i = 0u;
-    if (dst == 0 || cap == 0u) return;
-    while (src != 0 && src[i] != '\0' && i + 1u < cap) {
-        dst[i] = src[i];
-        ++i;
+
+/* PID 1 remains the supervisor. Logon exit/crash/Ctrl-C never drops to KSh. */
+static int session_alive(uint32_t pid) {
+    uint32_t i;
+    if (!pid) return 0;
+    for (i = 1u; i < PROCESS_MAX; ++i) {
+        process_t* p = process_core_at(i);
+        if (p && p->pid == pid && p->state != PROCESS_STATE_UNUSED &&
+            p->state != PROCESS_STATE_ZOMBIE) return 1;
     }
-    dst[i] = '\0';
+    return 0;
 }
-
-static void bootstrap_load_shell_path(char* out, uint32_t cap) {
-    char cfg[256];
-    uint32_t size = 0u;
-    uint32_t i = 0u;
-    const char* fallback = "/bin/sh.prg";
-
-    bootstrap_copy_string(out, cap, fallback);
-
-    if (fs_core_read_file("/etc/kernel.cfg", cfg, sizeof(cfg) - 1u, &size) != FS_OK) {
-        klog_info("bootstrap", "Configuration unavailable; using defaults");
-        return;
-    }
-    cfg[size] = '\0';
-
-    while (i < size) {
-        uint32_t start = i;
-        uint32_t end;
-        while (i < size && cfg[i] != '\n' && cfg[i] != '\r') ++i;
-        end = i;
-        while (i < size && (cfg[i] == '\n' || cfg[i] == '\r')) ++i;
-
-        if (end > start + 6u &&
-            cfg[start] == 's' && cfg[start + 1u] == 'h' &&
-            cfg[start + 2u] == 'e' && cfg[start + 3u] == 'l' &&
-            cfg[start + 4u] == 'l' && cfg[start + 5u] == '=') {
-            uint32_t p = 0u;
-            uint32_t j = start + 6u;
-            while (j < end && p + 1u < cap) out[p++] = cfg[j++];
-            out[p] = '\0';
-            if (p == 0u) bootstrap_copy_string(out, cap, fallback);
-        }
-    }
-}
-
-
 int bootstrap_start_shell(void) {
-    char shell_path[FS_PATH_CAP];
-    char* argv[2];
+    uint32_t local = 0u, serial = 0u;
+    uint64_t retry_local = 0u, retry_serial = 0u;
+    char* args[] = {"/bin/syslogon.prg", 0};
+    char* local_env[] = {"TTY=tty1", 0};
+    char* serial_env[] = {"TTY=ttyS0", 0};
     int rc;
-
-    klog_info("bootstrap", "Reading /etc/kernel.cfg");
-    bootstrap_load_shell_path(shell_path, FS_PATH_CAP);
+    account_core_init();
     display_end_boot_mirror();
-    argv[0] = shell_path;
-    argv[1] = 0;
-
-    klog_info("bootstrap", "Starting configured userspace shell");
-    /* Boot diagnostics use colors; normal userspace starts with white text. */
     tty_set_color(TTY_WHITE);
-    if (devfs_lookup("tty1") >= 0 && smod_serial_rx_available()) {
-        char* serial_env[] = {"TTY=ttyS0", 0};
-        int serial_pid = usermode_spawn(shell_path, argv, serial_env, "/dev/ttyS0");
-        if (serial_pid < 0) klog_info("bootstrap", "Serial shell unavailable");
-        else klog_info("bootstrap", "Independent COM1 shell scheduled");
+    klog_info("bootstrap", "System/1 Logon supervisor started");
+    for (;;) {
+        uint64_t now = timer_ticks_get();
+        if (devfs_lookup("tty1") >= 0 && !session_alive(local) && now >= retry_local) {
+            rc = usermode_spawn("/bin/syslogon.prg", args, local_env, 0);
+            local = rc > 0 ? (uint32_t)rc : 0u;
+            retry_local = now + 100u;
+            if (rc < 0) klog_info("bootstrap", "Local logon failed; retrying");
+        }
+        if (smod_serial_rx_available() && devfs_lookup("ttyS0") >= 0 &&
+            !session_alive(serial) && now >= retry_serial) {
+            rc = usermode_spawn("/bin/syslogon.prg", args, serial_env, "/dev/ttyS0");
+            serial = rc > 0 ? (uint32_t)rc : 0u;
+            retry_serial = now + 100u;
+            if (rc < 0) klog_info("bootstrap", "Serial logon failed; retrying");
+        }
+        usermode_pause();
     }
-    rc = posix_execve(shell_path, argv, 0);
-    if (rc < 0) {
-        tty_puts("bootstrap: shell exec failure errno=");
-        tty_hex_u32((uint32_t)(-rc));
-        tty_putc('\n');
-    }
-    if (rc < 0) {
-        klog_info("bootstrap", "Userspace shell unavailable; using Kernel Shell");
-    } else {
-        klog_info("bootstrap", "Userspace shell exited; using Kernel Shell");
-    }
-    return rc;
 }

@@ -2,6 +2,7 @@
 #include "fs.h"
 #include "posix.h"
 #include "process_core.h"
+#include "account_core.h"
 #include "interrupts.h"
 #include "usermode.h"
 
@@ -62,6 +63,26 @@ void syscall_core_init(void) {
 int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     (void)a3;
     if (!user_args_valid(nr, a0, a1, a2)) return -POSIX_EINVAL;
+    if (nr == SYS_USER_INFO) {
+        if (!user_span(a0, sizeof(system1_user_t))) return -POSIX_EINVAL;
+        return account_core_info((system1_user_t*)(uintptr_t)a0);
+    }
+    if (nr == SYS_USER_LIST) {
+        if (!a1 || a1 > SYSTEM1_USER_CAP || !user_span(a0, a1 * sizeof(system1_user_t)))
+            return -POSIX_EINVAL;
+        return account_core_list((system1_user_t*)(uintptr_t)a0, a1);
+    }
+    if (nr == SYS_USER_LOGIN || nr == SYS_USER_ADD) {
+        if (!user_path(a0)) return -POSIX_EINVAL;
+        return nr == SYS_USER_LOGIN ? account_core_login((const char*)(uintptr_t)a0) :
+                                      account_core_add((const char*)(uintptr_t)a0);
+    }
+    if (process_core_current()->uid == SYSTEM1_UID_NONE &&
+        nr != SYS_READ && nr != SYS_WRITE && nr != SYS_IOCTL && nr != SYS_ISATTY &&
+        nr != SYS_NANOSLEEP && nr != SYS_EXIT && nr != SYS_GETPID &&
+        nr != SYS_GETPPID && nr != SYS_TASK_YIELD)
+        return -POSIX_EPERM;
+    if (nr == SYS_REBOOT && process_core_current()->uid != 0u) return -POSIX_EPERM;
     if (nr == SYS_TASK_LIST) {
         if (!a1 || a1 > SYSTEM1_TASK_CAP) return -POSIX_EINVAL;
         if (a1 > PROCESS_MAX) a1 = PROCESS_MAX;

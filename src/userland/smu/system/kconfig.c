@@ -56,8 +56,11 @@ static int write_kernel_shell(const char* path) {
         "shell=";
     const char* b =
         "\nshells=/etc/shells\n"
-        "fallback=kernel\n";
+        "fallback=logon\n";
 
+    if (u_streq(path, "/bin/syslogon.prg")) {
+        u_err("kconfig: logon is mandatory, select a post-login shell\n"); return 1;
+    }
     if (!shell_exists(path)) {
         u_err("kconfig: selected shell does not exist\n");
         return 1;
@@ -81,7 +84,7 @@ static int write_kernel_shell(const char* path) {
 
     u_puts("Selected shell: ");
     u_puts(path);
-    u_puts("\nTakes effect on next boot.\n");
+    u_puts("\nTakes effect on next login.\n");
     return 0;
 }
 
@@ -170,7 +173,7 @@ static int interactive_menu(void) {
     for (;;) {
         u_puts("\nSystem/1 Kernel Configurator\n");
         u_puts("1) Show kernel configuration\n");
-        u_puts("2) Select userspace shell\n");
+        u_puts("2) Select post-login shell\n");
         u_puts("3) Show valid shells\n");
         u_puts("4) Show MultiShell configuration\n");
         u_puts("q) Exit\n");

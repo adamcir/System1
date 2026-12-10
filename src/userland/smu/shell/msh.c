@@ -1,4 +1,5 @@
 #include "system1/dirent.h"
+#include "system1/user.h"
 #include "system1/fcntl.h"
 #include "system1/ioctl.h"
 #include "system1/unistd.h"
@@ -18,6 +19,9 @@
 #define PROMPT_MODE_CWD  0u
 #define PROMPT_MODE_NAME 1u
 
+static system1_user_t g_user;
+static uint8_t g_logged_on;
+static uint8_t g_serial;
 static char g_path[64] = "/bin";
 static char g_prompt_text[32] = "msh";
 static char g_prompt_suffix[16] = " > ";
@@ -209,6 +213,7 @@ static void append_history(const char* line) {
 
 static void print_prompt(void) {
     char cwd[128];
+    if (g_logged_on) { u_puts(g_user.name); u_puts(":"); }
     if (g_prompt_mode == PROMPT_MODE_CWD) {
         if (getcwd(cwd, sizeof(cwd)) != 0 && cwd[0] != '\0') u_puts(cwd);
         else u_puts("/");
@@ -267,7 +272,7 @@ static void complete_command(char* line, unsigned cap, unsigned* len,
     char prefix[PATH_CAP];
     char best[PATH_CAP];
     char candidate[PATH_CAP];
-    const char* builtins[2] = {"cd", "exit"};
+    const char* builtins[3] = {"cd", "exit", "logout"};
     unsigned p = 0u;
     unsigned common = 0u;
     unsigned matches = 0u;
@@ -281,7 +286,7 @@ static void complete_command(char* line, unsigned cap, unsigned* len,
     }
     prefix[p] = '\0';
 
-    for (b = 0u; b < 2u; ++b) {
+    for (b = 0u; b < 3u; ++b) {
         if (starts_with(builtins[b], prefix)) {
             common = common_prefix(best, builtins[b], matches);
             ++matches;
@@ -669,6 +674,13 @@ static int expand_one(const char* token, char** outv, unsigned* outc) {
 
 static int run_external(int argc, char** argv) {
     char path[PATH_CAP];
+    unsigned n = u_strlen(argv[0]);
+    char* env[] = {g_serial ? "TTY=ttyS0" : "TTY=tty1", 0};
+    if (n >= 4u && u_streq(argv[0] + n - 4u, ".msh")) {
+        char* script_args[] = {"msh", argv[0], 0};
+        if (argc != 1) { u_err("msh: script arguments not supported yet\n"); return 2; }
+        return execve("/bin/msh.prg", script_args, env);
+    }
 
     if (u_has_slash(argv[0])) {
         if (u_copy(path, sizeof(path), argv[0]) != 0) return -1;
@@ -682,7 +694,7 @@ static int run_external(int argc, char** argv) {
     }
 
     (void)argc;
-    return execve(path, argv, 0);
+    return execve(path, argv, env);
 }
 
 static int run_segment(unsigned start, unsigned end, int* want_exit) {
@@ -714,13 +726,19 @@ static int run_segment(unsigned start, unsigned end, int* want_exit) {
         msh_redir_restore(&redir);
         return 0;
     }
-    if (u_streq(argv[0], "exit")) {
+    if (u_streq(argv[0], "exit") || u_streq(argv[0], "logout")) {
+        unsigned status = argc > 1u ? parse_uint(argv[1], 256u) : 0u;
+        if (argc > 2u || status > 255u) {
+            u_err("msh: exit: expected status 0..255\n");
+            msh_redir_restore(&redir);
+            return 2;
+        }
         *want_exit = 1;
         msh_redir_restore(&redir);
-        return 0;
+        return (int)status;
     }
     if (u_streq(argv[0], "cd")) {
-        const char* dir = (argc > 1u) ? argv[1] : "/";
+        const char* dir = (argc > 1u) ? argv[1] : (g_logged_on ? g_user.home : "/");
         if (argc > 2u) {
             u_err("msh: cd: too many arguments\n");
             rc = 1;
@@ -784,45 +802,97 @@ static int execute_tokens(int count, int* want_exit) {
     return last;
 }
 
+/* Scripts and the interactive shell use exactly the same command parser.
+ * Read bounded lines, handle CRLF and final lines without newline. Never
+ * execute a truncated line. No interactive history writes in batch mode. */
+static int run_line(const char* line, int* want_exit) {
+    int count = parse_line(line);
+    if (count < 0) { u_err("msh: syntax error or line too complex\n"); return 2; }
+    if (!count) return 0;
+    return execute_tokens(count, want_exit);
+}
+
+static int run_script(const char* path, int optional, int* want_exit) {
+    char line[LINE_CAP], chunk[256];
+    unsigned len = 0u;
+    int fd = open(path, O_RDONLY), n, i, rc = 0;
+    if (fd < 0) {
+        if (optional) return 0;
+        u_err("msh: cannot open script: "); u_err(path); u_err("\n");
+        return 1;
+    }
+    while ((n = read(fd, chunk, sizeof(chunk))) > 0) {
+        for (i = 0; i < n; ++i) {
+            char ch = chunk[i];
+            if (ch == '\r') continue;
+            if (ch == '\n') {
+                line[len] = 0;
+                if (len) rc = run_line(line, want_exit);
+                len = 0u;
+                if (*want_exit) goto done;
+            } else {
+                if (ch == 0 || len + 1u >= sizeof(line)) {
+                    u_err("msh: invalid or overlong script line\n");
+                    rc = 2; goto done;
+                }
+                line[len++] = ch;
+            }
+        }
+    }
+    if (n < 0) { u_err("msh: script read failed\n"); rc = 1; }
+    else if (len) { line[len] = 0; rc = run_line(line, want_exit); }
+done:
+    (void)close(fd);
+    return rc;
+}
+
 int main(int argc, char** argv, char** envp) {
     char line[LINE_CAP];
-    int n;
-    int count;
-    int want_exit;
-    (void)argc; (void)argv; (void)envp;
+    int n, rc, want_exit = 0, login = 0;
+    unsigned e;
 
     load_config();
-    if (envp) {
-        unsigned e;
-        for (e = 0u; envp[e]; ++e)
-            if (u_streq(envp[e], "TTY=ttyS0"))
-                (void)u_copy(g_history_file, sizeof(g_history_file), "/root/historyS0");
+    g_logged_on = user_info(&g_user) == 0;
+    for (e = 0u; envp && envp[e]; ++e)
+        if (u_streq(envp[e], "TTY=ttyS0")) g_serial = 1u;
+    if (g_logged_on) {
+        /* Separate history for every user and terminal. */
+        if (u_join3(g_history_file, sizeof(g_history_file), g_user.home,
+                    "/", g_serial ? "histser" : "history") != 0)
+            g_history_file[0] = 0;
     }
+    if (argc == 3 && u_streq(argv[1], "-c")) return run_line(argv[2], &want_exit);
+    if (argc == 2 && !u_streq(argv[1], "--login"))
+        return run_script(argv[1], 0, &want_exit);
+    if (argc == 2 && u_streq(argv[1], "--login")) login = 1;
+    else if (argc != 1) {
+        u_err("usage: msh [script.msh | -c command]\n"); return 2;
+    }
+
     load_history();
     show_motd();
     if (g_banner != 0u) u_puts(SMU_NAME " - MultiShell (MSh)\n");
+    if (login) {
+        rc = run_script("/etc/profile.msh", 1, &want_exit);
+        if (want_exit) return rc;
+        if (g_logged_on) {
+            char profile[PATH_CAP];
+            if (u_join3(profile, sizeof(profile), g_user.home, "/", "login.msh") == 0) {
+                rc = run_script(profile, 1, &want_exit);
+                if (want_exit) return rc;
+            }
+        }
+    }
 
     for (;;) {
         print_prompt();
         n = read_line(line, sizeof(line));
-        if (n < 0) {
-            u_err("msh: input failed\n");
-            return 1;
-        }
-        if (n == 0) continue;
-
+        if (n < 0) { u_err("msh: input failed\n"); return 1; }
+        if (!n) continue;
         append_history(line);
         history_mem_push(line);
-
-        count = parse_line(line);
-        if (count == -2) {
-            u_err("msh: syntax error\n");
-            continue;
-        }
-        if (count <= 0) continue;
-
         want_exit = 0;
-        (void)execute_tokens(count, &want_exit);
-        if (want_exit) return 0;
+        rc = run_line(line, &want_exit);
+        if (want_exit) return rc;
     }
 }

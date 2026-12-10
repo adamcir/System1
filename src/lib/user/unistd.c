@@ -5,6 +5,7 @@
 #include "system1/time.h"
 #include "system1/unistd.h"
 #include "system1/task.h"
+#include "system1/user.h"
 
 static int posix_result(int rc) {
     if (rc < 0) {
@@ -202,4 +203,17 @@ unsigned task_ticks(void) {
 }
 int task_yield(void) {
     return posix_result(system1_syscall(SYS_TASK_YIELD, 0u, 0u, 0u, 0u));
+}
+
+int user_info(system1_user_t* out) {
+    return posix_result(system1_syscall(SYS_USER_INFO, (uint32_t)(uintptr_t)out, 0u, 0u, 0u));
+}
+int user_list(system1_user_t* out, unsigned cap) {
+    return posix_result(system1_syscall(SYS_USER_LIST, (uint32_t)(uintptr_t)out, cap, 0u, 0u));
+}
+int user_login(const char* name) {
+    return posix_result(system1_syscall(SYS_USER_LOGIN, (uint32_t)(uintptr_t)name, 0u, 0u, 0u));
+}
+int user_add(const char* name) {
+    return posix_result(system1_syscall(SYS_USER_ADD, (uint32_t)(uintptr_t)name, 0u, 0u, 0u));
 }

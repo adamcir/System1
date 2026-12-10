@@ -307,6 +307,19 @@ static void finish_task(task_t* t, int status) {
     t->wait_pid = 0u;
     if (parent && parent->wait_pid == t->proc->pid)
         parent->proc->state = PROCESS_STATE_RUNNABLE;
+    /* On logout or logon failure no process may retain this session's TTY. */
+    if (t->proc->logon && t->proc->session == t->proc->pid) {
+        for (i = 1u; i < PROCESS_MAX; ++i) {
+            task_t* member = &tasks[i];
+            if (member == t || !member->proc || member->proc->session != t->proc->session) continue;
+            member->proc->state = PROCESS_STATE_ZOMBIE;
+            member->proc->exit_status = 137;
+            member->proc->ppid = 1u;
+            member->wait_pid = 0u;
+            member->wake = 0u;
+            member->detached = 1u;
+        }
+    }
     for (i = 1u; i < PROCESS_MAX; ++i) {
         if (tasks[i].proc && tasks[i].proc->ppid == t->proc->pid) {
             tasks[i].proc->ppid = 1u;
@@ -467,6 +480,17 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     child = process_core_spawn_exec(path_copy, image.arch, image.entry,
                                     image.segment_count, image.file_size, sp);
     if (!child) { rc = -POSIX_ENOSPC; goto done; }
+    /* Only the kernel supervisor may create a pre-login session leader. */
+    if (parent->pid == 1u && detached) {
+        const char* a = path_copy;
+        const char* b = "/bin/syslogon.prg";
+        while (*a && *a == *b) { ++a; ++b; }
+        if (*a == *b) {
+            child->uid = SYSTEM1_UID_NONE;
+            child->session = child->pid;
+            child->logon = 1u;
+        }
+    }
     if (tty) {
         int fd = posix_open(tty, FS_O_RDWR);
         if (fd < 0 || posix_dup2(fd, 0) < 0 || posix_dup2(fd, 1) < 0 || posix_dup2(fd, 2) < 0) {
@@ -533,6 +557,9 @@ int usermode_kill(uint32_t pid) {
     if (!t || t->proc->state == PROCESS_STATE_ZOMBIE) {
         irq_restore(flags); return -POSIX_ESRCH;
     }
+    if (running && running->proc->uid != 0u &&
+        (t->proc->uid != running->proc->uid || t->proc->session != running->proc->session ||
+         t->proc->logon)) { irq_restore(flags); return -POSIX_EPERM; }
     if (t == running) usermode_exit(137);
     finish_task(t, 137);
     irq_restore(flags);
@@ -546,6 +573,9 @@ int usermode_set_priority(uint32_t pid, uint32_t priority) {
     if (!t || t->proc->state == PROCESS_STATE_ZOMBIE) {
         irq_restore(flags); return -POSIX_ESRCH;
     }
+    if (running && running->proc->uid != 0u &&
+        (t->proc->uid != running->proc->uid || t->proc->session != running->proc->session ||
+         t->proc->logon)) { irq_restore(flags); return -POSIX_EPERM; }
     if (priority > SYSTEM1_TASK_PRIORITY_MAX) { irq_restore(flags); return -POSIX_EINVAL; }
     t->proc->priority = priority; t->credit = 0;
     irq_restore(flags);

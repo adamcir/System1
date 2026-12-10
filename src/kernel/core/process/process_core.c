@@ -26,6 +26,9 @@ static void process_clear(process_t* process) {
     process->exit_status = 0;
     process->priority = SYSTEM1_TASK_PRIORITY_DEFAULT;
     process->cpu_ticks = 0u;
+    process->uid = SYSTEM1_UID_NONE;
+    process->session = 0u;
+    process->logon = 0u;
     process->cwd[0] = '\0';
     fd_core_table_reset(&process->fd_table);
     process->address_space = 0u;
@@ -53,6 +56,7 @@ void process_core_init(void) {
     initial->pid = g_next_pid++;
     initial->ppid = 0u;
     initial->priority = 0u;
+    initial->uid = 0u;
     initial->state = PROCESS_STATE_RUNNING;
     process_copy_string(initial->cwd, FS_PATH_CAP, "/");
     fd_core_table_init(&initial->fd_table);
@@ -122,6 +126,7 @@ process_t* process_core_spawn_exec(const char* path, uint32_t arch, uint32_t ent
         child->state = PROCESS_STATE_RUNNING;
         child->priority = parent && parent->pid != 1u ? parent->priority : SYSTEM1_TASK_PRIORITY_DEFAULT;
         child->user_sp = user_sp;
+        if (parent) { child->uid = parent->uid; child->session = parent->session; }
         if (parent != 0) {
             process_copy_string(child->cwd, FS_PATH_CAP, parent->cwd);
         } else {

@@ -4,6 +4,7 @@
 #include "fd_core.h"
 #include "fs_core.h"
 #include "types.h"
+#include "system1/user.h"
 #define SYSTEM1_TASK_KERNEL
 #include "system1/task.h"
 #undef SYSTEM1_TASK_KERNEL
@@ -29,6 +30,8 @@ typedef struct {
     process_state_t state;
     int exit_status;
     uint32_t priority, cpu_ticks;
+    uint32_t uid, session;
+    uint8_t logon;
     char cwd[FS_PATH_CAP];
     fd_table_t fd_table;
     uintptr_t address_space;
