@@ -149,13 +149,13 @@ int sprg_core_validate_file(const char* path, uint32_t expected_arch,
         return SPRG_ERR_INVALID;
     }
 
-    if(fs_core_access(path,1u)!=FS_OK)return SPRG_ERR_INVALID;
     rc = fs_stat(path, &st);
     if (rc != FS_OK) {
         return (rc == FS_ERR_NOT_FOUND) ? SPRG_ERR_NOT_FOUND : SPRG_ERR_INVALID;
     }
 
-    if ((st.mode & FS_MODE_FILE) == 0u) {
+    if (fs_core_access(path,1u) != FS_OK) return SPRG_ERR_INVALID;
+    if ((st.mode & 0170000u) != FS_MODE_FILE) {
         return SPRG_ERR_INVALID;
     }
 

@@ -254,3 +254,15 @@ by the owner. Verify owner can chmod but cannot chown to another user, and no
 ordinary account can write /etc/groups, /etc/perms or /bin. Reboot the same
 floppy image and check membership and permissions persist. Run the tests on
 all three boot profiles. Full builds and QEMU integration are not yet verified.
+
+### Colored directory listing
+
+SMU ls supports combined options such as ls -la and ls -al. -a includes dot
+entries; -A omits . and .. while including other hidden names. Terminal
+output uses white for normal files, dark blue for directories, light green
+for files with execute bits (also readable .msh scripts, which MSh can run
+without an execute bit), and light blue for symbolic links. Links are shown
+as name -> target, even when the target is missing. Long listings use the
+link's own metadata rather than that of its target. The color is restored to
+white after each name, and disabled automatically for redirected output.
+Use --color=never to disable it on a terminal. No QEMU flags changed.

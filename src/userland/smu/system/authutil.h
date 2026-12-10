@@ -10,7 +10,9 @@ static inline void auth_wipe(char* p,unsigned n) {
  * Reject overlong input rather than silently accepting a truncated password. */
 static inline int auth_read(const char* label,char* out,unsigned cap) {
     unsigned n=0,overflow=0;
-    auth_wipe(out,cap);u_puts(label);
+    auth_wipe(out,cap);
+    (void)ioctl(STDOUT_FILENO,TIOCSCOLOR,TTY_COLOR_WHITE);
+    u_puts(label);
     for(;;){
         int k=ioctl(STDIN_FILENO,TIOCGETKEY,0);
         if(k<0||k==3){auth_wipe(out,cap);u_puts("\n");return -1;}

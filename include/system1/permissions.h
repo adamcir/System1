@@ -25,6 +25,8 @@ int group_info(const char* user,system1_membership_t* out);
 int group_add(const char* name);
 int group_change(const char* user,const char* group,unsigned op);
 int file_perm(const char* path,system1_file_perm_t* out);
+/* Metadata of the named object, without following a final symlink. */
+int file_lperm(const char* path,system1_file_perm_t* out);
 int file_chmod(const char* path,unsigned mode);
 int file_chown(const char* path,unsigned uid,unsigned gid);
 int admdo_allowed(void);

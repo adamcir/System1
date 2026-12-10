@@ -93,7 +93,9 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
         if(!user_path(a0))return -POSIX_EINVAL;
         if(nr==SYS_FILE_PERM){
             if(!user_span(a1,sizeof(system1_file_perm_t)))return -POSIX_EINVAL;
-            rc=fs_core_get_perm((const char*)(uintptr_t)a0,(system1_file_perm_t*)(uintptr_t)a1);
+            if(a2>1u)return -POSIX_EINVAL;
+            rc=a2?fs_core_get_lperm((const char*)(uintptr_t)a0,(system1_file_perm_t*)(uintptr_t)a1):
+                  fs_core_get_perm((const char*)(uintptr_t)a0,(system1_file_perm_t*)(uintptr_t)a1);
         }else if(nr==SYS_FILE_CHMOD)rc=fs_core_chmod((const char*)(uintptr_t)a0,a1);
         else rc=fs_core_chown((const char*)(uintptr_t)a0,a1,a2);
         return rc==FS_OK?0:-fs_core_to_errno(rc);

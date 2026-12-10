@@ -46,12 +46,18 @@ int main(int argc, char** argv, char** envp) {
         n = 0u;
         (void)ioctl(STDOUT_FILENO,TIOCSCOLOR,TTY_COLOR_WHITE);
         u_puts("login: ");
+        (void)ioctl(STDIN_FILENO,TIOCLINEBEGIN,0u);
         for (;;) {
             key = ioctl(STDIN_FILENO, TIOCGETKEY, 0u);
             if (key < 0 || key == 3) { u_puts("^C\n"); return 130; }
             if (key == '\n' || key == '\r') break;
             if (key == '\b' || key == 127) {
-                if (n) { --n; u_puts("\b \b"); }
+                if (n) {
+                    struct system1_tty_line line;
+                    name[--n]=0;
+                    line.buffer=name; line.len=n; line.cursor=n;
+                    (void)ioctl(STDIN_FILENO,TIOCLINEREDRAW,(unsigned)(uintptr_t)&line);
+                }
             } else if (key >= 32 && key < 127 && n + 1u < sizeof(name)) {
                 name[n++] = (char)key;
                 (void)write(STDOUT_FILENO, name+n-1u, 1u);
@@ -69,7 +75,9 @@ int main(int argc, char** argv, char** envp) {
             auth_wipe(password,sizeof(password));
             if(rc==0)break;
         }
+        (void)ioctl(STDOUT_FILENO,TIOCSCOLOR,TTY_COLOR_LIGHT_RED);
         u_err("Login incorrect.\n");
+        (void)ioctl(STDOUT_FILENO,TIOCSCOLOR,TTY_COLOR_WHITE);
         (void)sleep(1);
     }
     shell_path(path, sizeof(path));

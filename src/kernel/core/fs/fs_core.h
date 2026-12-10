@@ -80,6 +80,7 @@ int fs_core_store_shadow(const void* data,uint32_t size);
 int fs_core_store_metadata(const char* path,const void* data,uint32_t size);
 void fs_core_perm_init(void);
 int fs_core_get_perm(const char* path,system1_file_perm_t* out);
+int fs_core_get_lperm(const char* path,system1_file_perm_t* out);
 int fs_core_chmod(const char* path,uint32_t mode);
 int fs_core_chown(const char* path,uint32_t uid,uint32_t gid);
 int fs_core_access(const char* path,uint32_t bits);

@@ -742,6 +742,16 @@ int fs_core_get_perm(const char*path,system1_file_perm_t*out){
     if(rc!=FS_OK)return rc;
     perm_value(resolved,st.mode,out);return FS_OK;
 }
+int fs_core_get_lperm(const char*path,system1_file_perm_t*out){
+    char full[FS_PATH_CAP];fs_stat_t st;
+    int rc=fs_core_normalize_path(fs_core_get_cwd_path(),path,full,sizeof(full));
+    if(rc!=FS_OK)return rc;
+    if(!perm_walk(full,0u,0))return FS_ERR_ACCESS;
+    rc=raw_stat(full,&st);
+    if(rc!=FS_OK)return rc;
+    perm_value(full,st.mode,out);
+    return FS_OK;
+}
 int fs_core_access(const char*path,uint32_t bits){
     char resolved[FS_PATH_CAP];fs_stat_t st;int rc=perm_resolve(path,resolved,&st);
     if(rc!=FS_OK)return rc;
