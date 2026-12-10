@@ -224,7 +224,6 @@ int user_passwd(const char* name,const char* old,const char* password) {
 int user_rename(const char* old,const char* name) {
     return posix_result(system1_syscall(SYS_USER_RENAME,(uint32_t)(uintptr_t)old,(uint32_t)(uintptr_t)name,0,0));
 }
-int user_setup_needed(void) { return posix_result(system1_syscall(SYS_USER_SETUP_NEEDED,0,0,0,0)); }
-int user_setup(const char* password) { return posix_result(system1_syscall(SYS_USER_SETUP,(uint32_t)(uintptr_t)password,0,0,0)); }
+int user_has_password(const char* name) { return posix_result(system1_syscall(SYS_USER_HAS_PASSWORD,(uint32_t)(uintptr_t)name,0,0,0)); }
 int system_hostname(char* out,unsigned cap) { return posix_result(system1_syscall(SYS_HOSTNAME_GET,(uint32_t)(uintptr_t)out,cap,0,0)); }
 int system_set_hostname(const char* name) { return posix_result(system1_syscall(SYS_HOSTNAME_SET,(uint32_t)(uintptr_t)name,0,0,0)); }

@@ -36,6 +36,10 @@ static void vga_hw_cursor_enable(uint8_t start, uint8_t end) {
 
 static void vga_hw_cursor_update(void) {
     uint16_t pos = (uint16_t)(row * VGA_WIDTH + col);
+    /* VGA hardware cursor inherits the foreground attribute of its cell.
+       Recolor blank cells only, preserving previously printed text. */
+    if ((VGA[pos] & 0xffu) == ' ')
+        VGA[pos] = ((uint16_t)color << 8) | ' ';
     outb(0x3D4, 0x0F);
     outb(0x3D5, (uint8_t)(pos & 0xFFu));
     outb(0x3D4, 0x0E);
@@ -111,6 +115,7 @@ void pc_vga_init(void) {
 
 void pc_vga_set_color(uint8_t new_color) {
     color = (uint8_t)(new_color & 0x0Fu);
+    vga_hw_cursor_update();
 }
 
 void pc_vga_set_cursor(uint16_t new_row, uint16_t new_col) {
@@ -141,6 +146,18 @@ char pc_vga_getc_at(uint16_t at_row, uint16_t at_col) {
 }
 
 void pc_vga_putc(char c) {
+    if (c == '\b') {
+        if (col) --col;
+        else if (row) { --row; col = VGA_WIDTH - 1u; }
+        vga_hw_cursor_update();
+        return;
+    }
+    if (c == '\r') {
+        col = 0;
+        vga_hw_cursor_update();
+        return;
+    }
+    if (c == '\a') return;
     if (c == '\n') {
         col = 0;
         row++;

@@ -15,10 +15,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rootfs", type=pathlib.Path)
     parser.add_argument("--set-root-password", action="store_true")
+    parser.add_argument("--world", action="store_true", help="prepare a root-only passwordless WORLD image")
     args = parser.parse_args()
     etc = args.rootfs / "etc"
     etc.mkdir(parents=True, exist_ok=True)
     seedfile, shadow = etc / "authseed", etc / "shadow"
+    if args.world:
+        if args.set_root_password or shadow.exists():
+            parser.error("WORLD mode cannot be combined with password provisioning or an existing shadow")
+        (etc / "authmode").write_text("world\n")
+        return
+    if (etc / "authmode").exists() and (etc / "authmode").read_text().strip() == "world":
+        if args.set_root_password or shadow.exists():
+            parser.error("WORLD mode does not support a shadow database")
+        return
     if shadow.exists() and not seedfile.exists():
         parser.error("shadow exists without authseed; restore both files")
     if not seedfile.exists():
@@ -57,7 +67,7 @@ def main():
     fd = os.open(shadow, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(data)
-    print("Root credential provisioned; other accounts are locked.")
+    print("Root credential provisioned; other accounts have no password.")
 
 if __name__ == "__main__":
     main()

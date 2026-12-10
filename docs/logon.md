@@ -17,11 +17,13 @@ useradd and reboot/shutdown syscalls require UID 0.
 
 ## Password authentication and administration
 
-On an unprovisioned image the first person at a trusted console must set and
-confirm a root password. There is no built-in password. Guest and newly added
-accounts stay locked until root assigns a password. Logon never echoes passwords;
-Ctrl-C cancels entry and PID 1 respawns Logon. Incorrect credentials are rejected
-with a generic error and a delay. A corrupt credential database fails closed.
+New accounts (including root and guest) have no password by default. Logon
+asks for a password only if one was set with passwd. There is no mandatory
+first-boot password setup. Each user may set their own first password without
+entering a current password; once configured, the old password is required
+for self-service changes. Root can reset another account's password.
+Incorrect credentials are rejected. A corrupt credential database fails closed.
+Existing S1AUTH1 password hashes remain valid and are not reset by this update.
 
     hostname
     hostname WARE
@@ -34,7 +36,7 @@ with a generic error and a delay. A corrupt credential database fails closed.
 
 Root can change hostname, create accounts, rename non-root accounts and reset
 another user's password. Users changing their own passwords must verify the old
-password (including root). Rename preserves UID, password and home directory.
+password if one has been set (including root). Rename preserves UID, password and home directory.
 New accounts use names of up to eight characters for FAT12 compatibility;
 rename supports up to 15. There are at most 16 accounts.
 
@@ -109,7 +111,7 @@ implemented by this change.
     make all
     make run-img-32
 
-Set the initial root password and log in as root; create an account, set its password, logout and verify that incorrect passwords fail. Log in with the new account and check whoami/id. Verify the non-root user cannot read /etc/shadow or open raw media and other terminals.
+On a fresh image log in as root without a password, run passwd to set a password, create an account, set its password, logout and verify that incorrect passwords fail. Log in with the new account and check whoami/id. Verify the non-root user cannot read /etc/shadow or open raw media and other terminals.
 Press Ctrl-C at the login prompt and verify Logon returns.
 Log in and run the test script above. If COM1 is connected, log in as a
 different account there, confirm independent sessions, then exit one.
@@ -132,3 +134,17 @@ are ~/name, while other directories retain their absolute paths.
     root@system1: ~/ >
     root@system1: /bin >
     guest@system1: ~/ >
+
+## WORLD / WARE profile
+
+On a separate, unprovisioned image rootfs, run on the host:
+
+    python3 tools/mkauth.py rootfs/x86_64 --world
+
+This writes /etc/authmode containing world. In that explicit profile the kernel
+creates only root (UID 0), ignores /etc/users, accepts root without a password,
+and disables password and account changes. Logon still supervises each terminal.
+The profile does not bypass an existing shadow database: remove or archive the
+old installation separately before preparing a WORLD image. Do not use this
+mode for ordinary or untrusted installations; the WARE host is responsible
+for access control. The standard image and make run-img-32 are unchanged.

@@ -4,8 +4,11 @@ int main(int argc,char** argv){
     if(argc>2||user_info(&u)<0){u_err("usage: passwd [user]\n");return 2;}
     name=argc==2?argv[1]:u.name;
     if(u.uid!=0u&&!u_streq(name,u.name)){u_err("passwd: permission denied\n");return 1;}
-    if(u.uid!=0u||u_streq(name,u.name))
-        if(auth_read("Current password: ",old,sizeof(old))<0)goto done;
+    if(u.uid!=0u||u_streq(name,u.name)){
+        int required=user_has_password(name);
+        if(required<0)goto done;
+        if(required && auth_read("Current password: ",old,sizeof(old))<0)goto done;
+    }
     if(auth_new(password)<0)goto done;
     rc=user_passwd(name,old,password);
     auth_saved(rc,"Password changed");

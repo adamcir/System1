@@ -104,6 +104,7 @@ $(BUILD_OBJ)/smod/x86_64/%.o: src/modules/pc/%.c include/smod.h | $(BUILD_OBJ)
 	$(X64_CC) $(CFLAGS_COMMON) -Iinclude -Isrc/kernel/core/interrupts -Isrc/kernel/core/input -Isrc/kernel/core/tty -Isrc/kernel/core/fs -Isrc/kernel/drivers/pc -m64 -mno-red-zone -mgeneral-regs-only -O2 -fpie -ffunction-sections -fno-builtin -fno-asynchronous-unwind-tables -c $< -o $@
 
 $(BUILD_OBJ)/smod/i386/fdc.o $(BUILD_OBJ)/smod/x86_64/fdc.o: src/kernel/drivers/pc/floppy_fdc.c
+$(BUILD_OBJ)/smod/i386/vga.o $(BUILD_OBJ)/smod/x86_64/vga.o: src/kernel/drivers/pc/vga_text.c src/kernel/drivers/pc/vga_text.h
 
 $(BUILD_OBJ)/smod/i386/%.elf: $(BUILD_OBJ)/smod/i386/%.o tools/linker/linker.smod.ld
 	$(I386_LD) -m elf_i386 -nostdlib -T tools/linker/linker.smod.ld -o $@ $<

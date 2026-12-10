@@ -15,6 +15,7 @@
 #define SYS_USER_SETUP 217u
 #define SYS_HOSTNAME_GET 218u
 #define SYS_HOSTNAME_SET 219u
+#define SYS_USER_HAS_PASSWORD 220u
 #define SYSTEM1_PASSWORD_CAP 64u
 typedef struct {
     uint32_t uid;
@@ -26,8 +27,8 @@ int user_list(system1_user_t* out, unsigned cap);
 int user_login(const char* name, const char* password);
 int user_passwd(const char* name, const char* old, const char* password);
 int user_rename(const char* old, const char* name);
-int user_setup_needed(void);
-int user_setup(const char* password);
+/* 0: no password, 1: password required (including unknown users). */
+int user_has_password(const char* name);
 int system_hostname(char* out, unsigned cap);
 int system_set_hostname(const char* name);
 int user_add(const char* name); /* 0 saved, 1 volatile, -1 error */

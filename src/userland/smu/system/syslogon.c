@@ -40,23 +40,11 @@ int main(int argc, char** argv, char** envp) {
     u_puts("\nSystem/1 Logon (");
     u_puts(shell_env[0] + 4u);
     u_puts(")\n");
-    {
-        int setup = user_setup_needed();
-        if(setup<0){u_err("Credential database unavailable; offline repair required.\n");sleep(3);return 1;}
-        if(setup){
-            int rc;
-            u_puts("First boot: set the root password.\n");
-            if(auth_new(password)<0)return 130;
-            rc=user_setup(password);
-            auth_wipe(password,sizeof(password));
-            if(rc<0){u_err("Setup failed; retrying.\n");return 1;}
-            auth_saved(rc,"Root password initialized");
-        }
-    }
     u_puts("\n");
     for (;;) {
         int key;
         n = 0u;
+        (void)ioctl(STDOUT_FILENO,TIOCSCOLOR,TTY_COLOR_WHITE);
         u_puts("login: ");
         for (;;) {
             key = ioctl(STDIN_FILENO, TIOCGETKEY, 0u);
@@ -70,7 +58,12 @@ int main(int argc, char** argv, char** envp) {
             }
         }
         name[n] = 0; u_puts("\n");
-        if(auth_read("Password: ",password,sizeof(password))<0)return 130;
+        {
+            int required=user_has_password(name);
+            if(required<0){u_err("Credential database unavailable.\n");sleep(3);return 1;}
+            auth_wipe(password,sizeof(password));
+            if(required && auth_read("Password: ",password,sizeof(password))<0)return 130;
+        }
         {
             int rc=user_login(name,password);
             auth_wipe(password,sizeof(password));

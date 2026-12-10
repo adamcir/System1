@@ -80,9 +80,8 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
             return -POSIX_EINVAL;
         return account_core_list((system1_user_t*)(uintptr_t)a0, a1);
     }
-    if (nr == SYS_USER_SETUP_NEEDED) return account_core_setup_needed();
-    if (nr == SYS_USER_SETUP)
-        return user_password(a0) ? account_core_setup((const char*)(uintptr_t)a0) : -POSIX_EINVAL;
+    if (nr == SYS_USER_HAS_PASSWORD)
+        return user_path(a0) ? account_core_has_password((const char*)(uintptr_t)a0) : -POSIX_EINVAL;
     if (nr == SYS_USER_LOGIN) {
         if (!user_path(a0) || !user_password(a1)) return -POSIX_EINVAL;
         return account_core_login((const char*)(uintptr_t)a0,(const char*)(uintptr_t)a1);
