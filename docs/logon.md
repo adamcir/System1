@@ -148,3 +148,39 @@ The profile does not bypass an existing shadow database: remove or archive the
 old installation separately before preparing a WORLD image. Do not use this
 mode for ordinary or untrusted installations; the WARE host is responsible
 for access control. The standard image and make run-img-32 are unchanged.
+
+## Admin Do (admdo)
+
+Root (UID 0) is the sole administrator account. Ordinary users have no admin
+group or permanent elevation flag. Admin Do is an SMU program at /bin/admdo.prg:
+
+    admdo hostname WARE
+    admdo useradd adam
+    admdo passwd adam
+    admdo reboot
+
+Non-root callers must authenticate using the **root password**, not their own.
+Root must first set a password using passwd; passwordless root cannot authorize
+other accounts. An already logged-in root may run admdo without authentication.
+The password is read from the terminal without echo and is never an argument or
+an environment variable of the elevated command. The kernel checks the password
+and launches a synchronous child with UID 0, without changing the caller's UID.
+There is no password cache or persistent grant. The child retains the session,
+working directory and standard descriptors, but receives no caller-supplied
+environment. Its descendants inherit UID 0 as with normal root execution.
+Only canonical /bin/name.prg paths are supported. Shell redirections outside
+admdo are still performed with the invoking user's permissions.
+
+This is root-password authorization, not a sudoers implementation. Anyone who
+knows root's password can also log in as root; do not share it with untrusted
+users. The existing VFS path policy and terminal isolation are still incomplete,
+so this is not a hardened privilege boundary. In particular untrusted processes
+on the same terminal may intercept input; use only trusted programs.
+
+Smoke test: on a fresh image log in as root, run passwd, logout and log in as
+guest. Verify hostname WARE fails without admdo, then run admdo hostname WARE
+with an incorrect password (must fail) and with the root password (must work on
+writable media, or until reboot on ISO). Run admdo whoami (root) followed by
+whoami (guest). Verify admdo is denied when root has no password. WORLD mode
+still has only the passwordless root account; no new users or credentials can
+be created there. No QEMU flags are changed.

@@ -4,6 +4,8 @@
 
 int usermode_init(void);
 int usermode_exec(const char* path, char* const argv[], char* const envp[]);
+/* Kernel-only, called after account_core_admin_auth. */
+int usermode_admin_exec(const char* path, char* const argv[]);
 int usermode_spawn(const char* path, char* const argv[], char* const envp[], const char* tty);
 int usermode_kill(uint32_t pid);
 int usermode_set_priority(uint32_t pid, uint32_t priority);

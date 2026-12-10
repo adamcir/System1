@@ -227,3 +227,9 @@ int user_rename(const char* old,const char* name) {
 int user_has_password(const char* name) { return posix_result(system1_syscall(SYS_USER_HAS_PASSWORD,(uint32_t)(uintptr_t)name,0,0,0)); }
 int system_hostname(char* out,unsigned cap) { return posix_result(system1_syscall(SYS_HOSTNAME_GET,(uint32_t)(uintptr_t)out,cap,0,0)); }
 int system_set_hostname(const char* name) { return posix_result(system1_syscall(SYS_HOSTNAME_SET,(uint32_t)(uintptr_t)name,0,0,0)); }
+
+int admdo_exec(const char* path, char* const argv[], char* root_password) {
+    return posix_result(system1_syscall(SYS_ADMDO_EXEC,
+        (uint32_t)(uintptr_t)path,(uint32_t)(uintptr_t)argv,
+        (uint32_t)(uintptr_t)root_password,0u));
+}

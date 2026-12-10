@@ -78,3 +78,17 @@ int account_core_passwd(const char*name,const char*old,const char*password){reco
 int account_core_rename(const char*old,const char*name){record_t*r;record_t saved;int rc;if(!ready||world_mode||process_core_current()->uid!=0u)return -POSIX_EPERM;r=find_name(old);if(!r)return -POSIX_ENOENT;if(r->user.uid==0u||!valid(name))return -POSIX_EINVAL;if(find_name(name))return -POSIX_EEXIST;saved=*r;password_wipe(r->user.name,sizeof(r->user.name));copy(r->user.name,name);rc=persist();if(rc<0){*r=saved;ready=0;}password_wipe(&saved,sizeof(saved));return rc;}
 int account_core_hostname(char*out,uint32_t cap){if(len(hostname)+1u>cap)return -POSIX_EINVAL;copy(out,hostname);return 0;}
 int account_core_set_hostname(const char*name){uint32_t fd,n,w=0;int rc;if(process_core_current()->uid!=0u)return -POSIX_EPERM;if(!valid_host(name))return -POSIX_EINVAL;if(fs_core_is_writable()){if(fs_core_open("/etc/hostname",FS_O_WRONLY|FS_O_CREAT|FS_O_TRUNC,&fd)!=FS_OK)return -POSIX_EIO;n=len(name);rc=fs_core_write(fd,0,name,n,&w);(void)fs_core_close(fd);if(rc!=FS_OK||w!=n)return -POSIX_EIO;}copy(hostname,name);return fs_core_is_writable()?0:1;}
+
+/* The only administrator is UID 0. No user can grant themselves this right
+ * by setting their own password. A passwordless root account cannot authorize
+ * an elevation by another account. WORLD has no non-root accounts. */
+int account_core_admin_auth(const char* password) {
+    process_t* p=process_core_current();
+    record_t* root;
+    if(!ready || p->uid==SYSTEM1_UID_NONE || !p->session ||
+       !find_uid(p->uid)) return -POSIX_EPERM;
+    if(p->uid==0u) return 0;
+    root=find_uid(0u);
+    if(world_mode || !root || !root->revision) return -POSIX_EPERM;
+    return verify(root,password) ? 0 : -POSIX_EACCES;
+}

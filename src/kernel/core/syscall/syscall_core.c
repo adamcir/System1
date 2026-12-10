@@ -3,6 +3,7 @@
 #include "posix.h"
 #include "process_core.h"
 #include "account_core.h"
+#include "password_core.h"
 #include "interrupts.h"
 #include "usermode.h"
 
@@ -71,6 +72,20 @@ void syscall_core_init(void) {
 int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     (void)a3;
     if (!user_args_valid(nr, a0, a1, a2)) return -POSIX_EINVAL;
+    if (nr == SYS_ADMDO_EXEC) {
+        char* secret=(char*)(uintptr_t)a2;
+        uint32_t n=0u;
+        int rc;
+        if(!user_path(a0)||!user_password(a2))return -POSIX_EINVAL;
+        while(secret[n])++n;
+        if(process_core_current()->uid!=0u && posix_isatty(0)<=0)
+            rc=-POSIX_ENOTTY;
+        else rc=account_core_admin_auth(secret);
+        password_wipe(secret,n);
+        if(rc<0)return rc;
+        return usermode_admin_exec((const char*)(uintptr_t)a0,
+                                   (char* const*)(uintptr_t)a1);
+    }
     if (nr == SYS_USER_INFO) {
         if (!user_span(a0, sizeof(system1_user_t))) return -POSIX_EINVAL;
         return account_core_info((system1_user_t*)(uintptr_t)a0);

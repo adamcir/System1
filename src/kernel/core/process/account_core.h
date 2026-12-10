@@ -8,6 +8,7 @@ int account_core_login(const char* name, const char* password);
 int account_core_passwd(const char* name, const char* old, const char* password);
 int account_core_rename(const char* old, const char* name);
 int account_core_has_password(const char* name);
+int account_core_admin_auth(const char* password);
 int account_core_hostname(char* out, uint32_t cap);
 int account_core_set_hostname(const char* name);
 int account_core_add(const char* name);

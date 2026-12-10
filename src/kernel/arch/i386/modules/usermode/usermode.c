@@ -414,7 +414,7 @@ static int copy_arg(char* dst, const char* src, uint32_t cap, int user) {
 /* Copy all user pointers before changing the mapping. The old process's
  * kernel stack stays identity-mapped while its user window is replaced. */
 static int task_launch(const char* path, char* const argv[], char* const envp[],
-                       const char* tty, uint8_t detached, task_t** out) {
+                       const char* tty, uint8_t detached, uint8_t elevated, task_t** out) {
     char path_copy[FS_PATH_CAP];
     char args[USERMODE_ARG_MAX][USERMODE_STRING_MAX];
     char env[USERMODE_ENV_MAX][USERMODE_STRING_MAX];
@@ -428,6 +428,21 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     uint32_t flags;
     int rc, user = parent->pid != 1u;
     if ((rc = copy_arg(path_copy, path, sizeof(path_copy), user)) < 0) return rc;
+    if (elevated) {
+        /* Only canonical commands from the system-owned /bin directory.
+           No user path, traversal, or alternate filesystem aliases. */
+        const char* p = path_copy;
+        const char* prefix = "/bin/";
+        while (*prefix && *p == *prefix) { ++p; ++prefix; }
+        if (*prefix || !*p) return -POSIX_EACCES;
+        for (; *p && *p != '.'; ++p) {
+            char c = *p;
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+                return -POSIX_EACCES;
+        }
+        if (p == path_copy + 5 || p[0] != '.' || p[1] != 'p' || p[2] != 'r' || p[3] != 'g' || p[4])
+            return -POSIX_EACCES;
+    }
     if (argv) {
         for (;;) {
             if (user && !user_pointer_ok(argv + ac, sizeof(*argv))) return -POSIX_EINVAL;
@@ -502,6 +517,9 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
             child->logon = 1u;
         }
     }
+    /* Never elevate the calling process. Only this authenticated child
+       and its descendants inherit root; the session ID is unchanged. */
+    if (elevated) child->uid = 0u;
     process_core_select(parent);
     child->state = PROCESS_STATE_RUNNABLE;
     child->address_space = task_memory(t);
@@ -528,12 +546,12 @@ done:
 }
 
 int usermode_spawn(const char* path, char* const argv[], char* const envp[], const char* tty) {
-    return task_launch(path, argv, envp, tty, 1u, 0);
+    return task_launch(path, argv, envp, tty, 1u, 0u, 0);
 }
 
-int usermode_exec(const char* path, char* const argv[], char* const envp[]) {
+static int usermode_exec_wait(const char* path, char* const argv[], char* const envp[], uint8_t elevated) {
     task_t* child;
-    int rc = task_launch(path, argv, envp, 0, 0u, &child);
+    int rc = task_launch(path, argv, envp, 0, 0u, elevated, &child);
     uint32_t flags;
     if (rc < 0) return rc;
     flags = irq_save();
@@ -547,6 +565,15 @@ int usermode_exec(const char* path, char* const argv[], char* const envp[]) {
     reap_task(child);
     irq_restore(flags);
     return rc;
+}
+
+int usermode_exec(const char* path, char* const argv[], char* const envp[]) {
+    return usermode_exec_wait(path, argv, envp, 0u);
+}
+
+int usermode_admin_exec(const char* path, char* const argv[]) {
+    /* Do not inherit attacker-selected environment variables. */
+    return usermode_exec_wait(path, argv, 0, 1u);
 }
 
 int usermode_kill(uint32_t pid) {

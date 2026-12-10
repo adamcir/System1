@@ -16,6 +16,7 @@
 #define SYS_HOSTNAME_GET 218u
 #define SYS_HOSTNAME_SET 219u
 #define SYS_USER_HAS_PASSWORD 220u
+#define SYS_ADMDO_EXEC 221u
 #define SYSTEM1_PASSWORD_CAP 64u
 typedef struct {
     uint32_t uid;
@@ -31,5 +32,7 @@ int user_rename(const char* old, const char* name);
 int user_has_password(const char* name);
 int system_hostname(char* out, unsigned cap);
 int system_set_hostname(const char* name);
+/* Synchronous execution of a system command with root authorization. */
+int admdo_exec(const char* path, char* const argv[], char* root_password);
 int user_add(const char* name); /* 0 saved, 1 volatile, -1 error */
 #endif
