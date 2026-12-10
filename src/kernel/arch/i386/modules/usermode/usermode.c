@@ -480,17 +480,6 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     child = process_core_spawn_exec(path_copy, image.arch, image.entry,
                                     image.segment_count, image.file_size, sp);
     if (!child) { rc = -POSIX_ENOSPC; goto done; }
-    /* Only the kernel supervisor may create a pre-login session leader. */
-    if (parent->pid == 1u && detached) {
-        const char* a = path_copy;
-        const char* b = "/bin/syslogon.prg";
-        while (*a && *a == *b) { ++a; ++b; }
-        if (*a == *b) {
-            child->uid = SYSTEM1_UID_NONE;
-            child->session = child->pid;
-            child->logon = 1u;
-        }
-    }
     if (tty) {
         int fd = posix_open(tty, FS_O_RDWR);
         if (fd < 0 || posix_dup2(fd, 0) < 0 || posix_dup2(fd, 1) < 0 || posix_dup2(fd, 2) < 0) {
@@ -501,6 +490,17 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
             rc = -POSIX_EIO; goto done;
         }
         if (fd >= 3) (void)posix_close(fd);
+    }
+    /* Only the kernel supervisor may create a pre-login session leader. */
+    if (parent->pid == 1u && detached) {
+        const char* a = path_copy;
+        const char* b = "/bin/syslogon.prg";
+        while (*a && *a == *b) { ++a; ++b; }
+        if (*a == *b) {
+            child->uid = SYSTEM1_UID_NONE;
+            child->session = child->pid;
+            child->logon = 1u;
+        }
     }
     process_core_select(parent);
     child->state = PROCESS_STATE_RUNNABLE;

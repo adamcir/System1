@@ -69,6 +69,16 @@ fi
 "$OBJCOPY_BIN" -O binary "$KERNEL_ELF" "$KERNEL_RAW"
 
 cp -a "$ROOTFS_SRC_DIR" "$ROOTFS_BUILD_DIR"
+# Preserve credentials and hostname on ordinary image rebuilds. A clean
+# removes the old image, intentionally starting a new installation.
+if [[ -f "$IMG" ]]; then
+  for name in authseed shadow hostname; do
+    if "$MDIR_BIN" -i "$IMG" "::/etc/$name" >/dev/null 2>&1; then
+      "$MCOPY_BIN" -o -i "$IMG" "::/etc/$name" "$ROOTFS_BUILD_DIR/etc/$name"
+    fi
+  done
+fi
+python3 "$ROOT_DIR/tools/mkauth.py" "$ROOTFS_BUILD_DIR"
 find "$ROOTFS_BUILD_DIR" -type f -name '.gitkeep' -delete
 mkdir -p "$ROOTFS_BUILD_DIR/bin" "$ROOTFS_BUILD_DIR/boot/modules"
 for module in ${SMOD_MODULES:-com1 cmos}; do

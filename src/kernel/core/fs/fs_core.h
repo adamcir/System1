@@ -73,7 +73,9 @@ typedef struct {
 
 #endif
 
+#define FS_ERR_ACCESS -9
 int fs_core_init(void);
+int fs_core_store_shadow(const void* data,uint32_t size);
 int fs_core_init_ramfs(void);
 int fs_core_mount_boot_media(void);
 void fs_core_set_boot_context(uint32_t boot_magic, uint32_t boot_info_ptr);

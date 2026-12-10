@@ -4,6 +4,12 @@
 void account_core_init(void);
 int account_core_info(system1_user_t* out);
 int account_core_list(system1_user_t* out, uint32_t cap);
-int account_core_login(const char* name);
+int account_core_login(const char* name, const char* password);
+int account_core_passwd(const char* name, const char* old, const char* password);
+int account_core_rename(const char* old, const char* name);
+int account_core_setup_needed(void);
+int account_core_setup(const char* password);
+int account_core_hostname(char* out, uint32_t cap);
+int account_core_set_hostname(const char* name);
 int account_core_add(const char* name);
 #endif

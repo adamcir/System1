@@ -20,6 +20,14 @@ static int user_path(uintptr_t p) {
     }
     return 0;
 }
+static int user_password(uintptr_t p) {
+    uint32_t i;
+    for (i=0;i<SYSTEM1_PASSWORD_CAP;++i) {
+        if (!user_span(p+i,1u)) return 0;
+        if (!((const char*)p)[i]) return 1;
+    }
+    return 0;
+}
 static int user_args_valid(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2) {
     switch (nr) {
         case SYS_READ: case SYS_WRITE:
@@ -72,10 +80,29 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
             return -POSIX_EINVAL;
         return account_core_list((system1_user_t*)(uintptr_t)a0, a1);
     }
-    if (nr == SYS_USER_LOGIN || nr == SYS_USER_ADD) {
+    if (nr == SYS_USER_SETUP_NEEDED) return account_core_setup_needed();
+    if (nr == SYS_USER_SETUP)
+        return user_password(a0) ? account_core_setup((const char*)(uintptr_t)a0) : -POSIX_EINVAL;
+    if (nr == SYS_USER_LOGIN) {
+        if (!user_path(a0) || !user_password(a1)) return -POSIX_EINVAL;
+        return account_core_login((const char*)(uintptr_t)a0,(const char*)(uintptr_t)a1);
+    }
+    if (nr == SYS_USER_ADD || nr == SYS_HOSTNAME_SET) {
         if (!user_path(a0)) return -POSIX_EINVAL;
-        return nr == SYS_USER_LOGIN ? account_core_login((const char*)(uintptr_t)a0) :
-                                      account_core_add((const char*)(uintptr_t)a0);
+        return nr == SYS_USER_ADD ? account_core_add((const char*)(uintptr_t)a0) :
+               account_core_set_hostname((const char*)(uintptr_t)a0);
+    }
+    if (nr == SYS_USER_PASSWD) {
+        if (!user_path(a0)||!user_password(a1)||!user_password(a2)) return -POSIX_EINVAL;
+        return account_core_passwd((const char*)(uintptr_t)a0,(const char*)(uintptr_t)a1,(const char*)(uintptr_t)a2);
+    }
+    if (nr == SYS_USER_RENAME) {
+        if (!user_path(a0)||!user_path(a1)) return -POSIX_EINVAL;
+        return account_core_rename((const char*)(uintptr_t)a0,(const char*)(uintptr_t)a1);
+    }
+    if (nr == SYS_HOSTNAME_GET) {
+        if (!a1||a1>128u||!user_span(a0,a1)) return -POSIX_EINVAL;
+        return account_core_hostname((char*)(uintptr_t)a0,a1);
     }
     if (process_core_current()->uid == SYSTEM1_UID_NONE &&
         nr != SYS_READ && nr != SYS_WRITE && nr != SYS_IOCTL && nr != SYS_ISATTY &&

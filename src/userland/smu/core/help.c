@@ -7,9 +7,9 @@ int main(int argc, char** argv, char** envp) {
     u_puts(SMU_NAME " (SMU)\n");
     u_puts("MultiShell (MSh) and independent System/1 utilities\n");
     u_puts("Builtins: cd exit logout\n");
-    u_puts("Programs: help clear echo ls cat pwd mkdir touch write rm ln readlink stat history sleep true false adatext kconfig sync reboot shutdown ps top kill killall renice spawn syslogon whoami id users useradd\n");
+    u_puts("Programs: help clear echo ls cat pwd mkdir touch write rm ln readlink stat history sleep true false adatext kconfig sync reboot shutdown ps top kill killall renice spawn syslogon whoami id users useradd passwd hostname usermod\n");
     u_puts("Tasks: spawn program [args], ps, top [-n count], kill pid, killall name, renice priority pid\n");
-    u_puts("Accounts: whoami, id, users, useradd name (root), logout\n");
+    u_puts("Accounts: whoami, id, users, useradd name, passwd [user], usermod -l new old, hostname [name], logout\n");
     u_puts("Scripts: msh file.msh, msh -c command, ./file.msh\n");
     u_puts("Editing: Up/Down history, Left/Right, Insert, Delete, Tab completion\n");
     u_puts("Directories: TAB adds '/', ls -la, rm -rf dir/\n");

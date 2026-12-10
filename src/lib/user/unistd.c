@@ -211,9 +211,20 @@ int user_info(system1_user_t* out) {
 int user_list(system1_user_t* out, unsigned cap) {
     return posix_result(system1_syscall(SYS_USER_LIST, (uint32_t)(uintptr_t)out, cap, 0u, 0u));
 }
-int user_login(const char* name) {
-    return posix_result(system1_syscall(SYS_USER_LOGIN, (uint32_t)(uintptr_t)name, 0u, 0u, 0u));
+int user_login(const char* name, const char* password) {
+    return posix_result(system1_syscall(SYS_USER_LOGIN, (uint32_t)(uintptr_t)name, (uint32_t)(uintptr_t)password, 0u, 0u));
 }
 int user_add(const char* name) {
     return posix_result(system1_syscall(SYS_USER_ADD, (uint32_t)(uintptr_t)name, 0u, 0u, 0u));
 }
+
+int user_passwd(const char* name,const char* old,const char* password) {
+    return posix_result(system1_syscall(SYS_USER_PASSWD,(uint32_t)(uintptr_t)name,(uint32_t)(uintptr_t)old,(uint32_t)(uintptr_t)password,0));
+}
+int user_rename(const char* old,const char* name) {
+    return posix_result(system1_syscall(SYS_USER_RENAME,(uint32_t)(uintptr_t)old,(uint32_t)(uintptr_t)name,0,0));
+}
+int user_setup_needed(void) { return posix_result(system1_syscall(SYS_USER_SETUP_NEEDED,0,0,0,0)); }
+int user_setup(const char* password) { return posix_result(system1_syscall(SYS_USER_SETUP,(uint32_t)(uintptr_t)password,0,0,0)); }
+int system_hostname(char* out,unsigned cap) { return posix_result(system1_syscall(SYS_HOSTNAME_GET,(uint32_t)(uintptr_t)out,cap,0,0)); }
+int system_set_hostname(const char* name) { return posix_result(system1_syscall(SYS_HOSTNAME_SET,(uint32_t)(uintptr_t)name,0,0,0)); }

@@ -278,3 +278,9 @@ scheduler-check:
 	@mkdir -p build
 	$(CC) -Wall -Wextra -Werror -Iinclude -Isrc/kernel/core/process tools/tests/scheduler_policy_test.c -o build/scheduler_policy_test
 	./build/scheduler_policy_test
+
+.PHONY: password-check
+password-check:
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -Iinclude -Isrc/kernel/core/process tools/tests/password_test.c src/kernel/core/process/password_core.c -o build/password_test
+	./build/password_test

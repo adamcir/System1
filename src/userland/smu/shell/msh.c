@@ -123,22 +123,7 @@ static void load_config(void) {
 
 /* Hostname is machine-wide; TTY names remain separate session identifiers. */
 static void load_hostname(void) {
-    char buf[64];
-    unsigned i = 0u, nlen;
-    int fd = open("/etc/hostname", O_RDONLY), n;
-    if (fd < 0) return;
-    n = read(fd, buf, sizeof(buf)-1u);
-    (void)close(fd);
-    if (n <= 0) return;
-    while (i < (unsigned)n && buf[i] != '\n' && buf[i] != '\r') {
-        char c = buf[i++];
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-              (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.')) return;
-    }
-    nlen = i;
-    if (!nlen || nlen >= sizeof(g_hostname)) return;
-    buf[nlen] = 0;
-    (void)u_copy(g_hostname, sizeof(g_hostname), buf);
+    (void)system_hostname(g_hostname,sizeof(g_hostname));
 }
 
 /* Read MOTD directly so a login does not consume an extra process slot. */
@@ -249,6 +234,8 @@ static void append_history(const char* line) {
 
 static void print_prompt(void) {
     char cwd[128];
+    load_hostname();
+    if(g_logged_on)(void)user_info(&g_user);
     if (g_logged_on) {
         u_puts(g_user.name);
         u_puts("@");

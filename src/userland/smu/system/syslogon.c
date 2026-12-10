@@ -1,7 +1,7 @@
 #include "system1/user.h"
 #include "system1/ioctl.h"
 #include "system1/fcntl.h"
-#include "../common/uutil.h"
+#include "authutil.h"
 
 /* kernel.cfg selects the post-login shell, never the boot supervisor. */
 static void shell_path(char* out, unsigned cap) {
@@ -29,7 +29,7 @@ static void shell_path(char* out, unsigned cap) {
 }
 
 int main(int argc, char** argv, char** envp) {
-    char name[SYSTEM1_USER_NAME_CAP], path[96];
+    char name[SYSTEM1_USER_NAME_CAP], path[96], password[SYSTEM1_PASSWORD_CAP];
     unsigned n = 0u, i;
     char* shell_args[] = {"msh", "--login", 0};
     char* shell_env[] = {"TTY=tty1", 0};
@@ -40,7 +40,20 @@ int main(int argc, char** argv, char** envp) {
     u_puts("\nSystem/1 Logon (");
     u_puts(shell_env[0] + 4u);
     u_puts(")\n");
-    u_puts("Development accounts: no password authentication\n\n");
+    {
+        int setup = user_setup_needed();
+        if(setup<0){u_err("Credential database unavailable; offline repair required.\n");sleep(3);return 1;}
+        if(setup){
+            int rc;
+            u_puts("First boot: set the root password.\n");
+            if(auth_new(password)<0)return 130;
+            rc=user_setup(password);
+            auth_wipe(password,sizeof(password));
+            if(rc<0){u_err("Setup failed; retrying.\n");return 1;}
+            auth_saved(rc,"Root password initialized");
+        }
+    }
+    u_puts("\n");
     for (;;) {
         int key;
         n = 0u;
@@ -57,8 +70,13 @@ int main(int argc, char** argv, char** envp) {
             }
         }
         name[n] = 0; u_puts("\n");
-        if (user_login(name) == 0) break;
-        u_err("Unknown account or login unavailable.\n");
+        if(auth_read("Password: ",password,sizeof(password))<0)return 130;
+        {
+            int rc=user_login(name,password);
+            auth_wipe(password,sizeof(password));
+            if(rc==0)break;
+        }
+        u_err("Login incorrect.\n");
         (void)sleep(1);
     }
     shell_path(path, sizeof(path));
