@@ -18,8 +18,7 @@ start:
 
     ; System Load&Boot: local firmware console, no serial mirror.
     cld
-    mov si, msg_banner
-    call print
+    call slb_screen
 
     ; Read boot sector BPB
     mov ax, 0
@@ -134,7 +133,10 @@ boot_dir_found:
     call read_lba_sector
     jc disk_fail
 
-    ; Search KERNEL in BOOT directory sector
+    call slb_read_config
+    call slb_boot_menu
+
+    ; Search the configured SKRN in BOOT directory sector
     mov si, boot_dir_buffer
     mov dx, 16            ; 16 entries in 512-byte sector
 .scan_boot_entries:
@@ -480,13 +482,15 @@ kernel_entry     dd 0
 clusters_left    dw 0
 extended_kib     dw 0
 
-msg_banner    db 'System Load&Boot (i386 BIOS)', 13, 10, 0
-msg_not_found db 'boot/kernel.skr not found', 0
+msg_not_found db 'SLB: configured SKRN not found', 0
 msg_badkernel db 'Invalid SKRN kernel', 0
 msg_badfs     db 'FAT12 expected', 0
 msg_disk      db 'Disk read failure', 0
 kernel_name   db 'KERNEL  SKR'
 boot_dir_name db 'BOOT       '
+
+%include "ui/vga16.inc"
+%include "platform/x86/bios/floppy_config.inc"
 
 align 2
 boot_sector:     times 512 db 0

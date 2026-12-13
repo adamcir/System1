@@ -25,7 +25,7 @@ PERL_BIN="${PERL:-perl}"
 
 STAGE2_LBA=1
 RESERVED_SECTORS=80
-MAX_STAGE2_SECTORS=$(( RESERVED_SECTORS - 1 ))
+MAX_STAGE2_SECTORS=65 # 0x7e00..0xffff, never overlap the SKRN at 0x10000
 
 if [[ ! -f "$KERNEL_SKRN" ]]; then
   echo "Missing $KERNEL_SKRN"
@@ -45,7 +45,7 @@ fi
 mkdir -p "$STAGING_DIR" "$(dirname "$IMG")"
 rm -rf "$ROOTFS_BUILD_DIR"
 
-"$NASM_BIN" -f bin "$ROOT_DIR/src/boot/simple32/stage2.asm" -o "$STAGE2"
+"$NASM_BIN" -f bin -I "$ROOT_DIR/src/boot/slb/" "$ROOT_DIR/src/boot/simple32/stage2.asm" -o "$STAGE2"
 
 STAGE2_SIZE=$(stat -c '%s' "$STAGE2")
 STAGE2_SECTORS=$(( (STAGE2_SIZE + 511) / 512 ))
@@ -133,6 +133,7 @@ shopt -u nullglob dotglob
 "$MDIR_BIN" -i "$IMG" ::/boot >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/root >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/boot/KERNEL.SKR >/dev/null
+"$MDIR_BIN" -i "$IMG" ::/boot/slb/slb.cfg >/dev/null
 if [[ "${WITH_SMU:-1}" == 1 ]]; then
 "$MDIR_BIN" -i "$IMG" ::/bin/msh.prg >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/bin/sh.prg >/dev/null

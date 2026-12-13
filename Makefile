@@ -284,7 +284,7 @@ $(ISO64): user-programs $(SMOD_X64_FILES) $(KERNEL64_SKRN) tools/mkiso-x86_64.sh
 	chmod +x tools/mkiso-x86_64.sh
 	$(USERLAND_STAGE_ENV) SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkiso-x86_64.sh
 
-$(IMG32): user-programs $(SMOD_I386_FILES) $(KERNELFLP_SKRN) tools/mkimg-32.sh tools/stage-userland.sh src/boot/simple32/stage1.asm src/boot/simple32/stage2.asm | $(IMAGE_OUT_DIR)
+$(IMG32): user-programs $(SMOD_I386_FILES) $(KERNELFLP_SKRN) tools/mkimg-32.sh tools/stage-userland.sh src/boot/simple32/stage1.asm src/boot/simple32/stage2.asm src/boot/slb/ui/vga16.inc src/boot/slb/platform/x86/bios/floppy_config.inc rootfs/i386-floppy/boot/slb/slb.cfg | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkimg-32.sh
 	$(USERLAND_STAGE_ENV) SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkimg-32.sh
 

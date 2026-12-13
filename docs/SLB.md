@@ -11,8 +11,8 @@ binary that runs on every CPU.
   src/boot/simple32, now branded System Load&Boot. Existing SKRN validation
   and floppy handoff are unchanged.
 - i386 and x86_64 ISO still use GRUB and Multiboot2.
-- All other backends, generic boot core, native handoff and configuration
-  described below are design proposals, not implemented functionality.
+- Floppy v0.1 has a VGA text-mode UI in yellow/light green, ASCII SLB and 5.25-inch disk artwork, and a real bounded configuration reader. 
+- Current implementation scope is i386, x86_64 and i386-floppy only. Other CPU/platform backends are future work. The ISO backends, native handoff and richer configuration described below are proposals.
 
 ## Proposed architecture
 
@@ -84,3 +84,51 @@ Test each backend in an appropriate emulator and on real hardware before
 declaring support. Validate malformed headers, arithmetic overflow,
 truncated files, overlapping ranges and wrong CPU IDs. Do not advertise
 secure boot or cryptographic verification until actually implemented.
+
+## Configuration and graphical identity
+
+The floppy backend reads /boot/slb/slb.cfg, separate from kernel.cfg.
+It accepts one entry, uppercase FAT 8.3 kernel filename in /boot and a
+single-digit automatic boot delay in seconds (0-9, Enter boots early).
+Lines beginning with # are comments, no leading/trailing whitespace.
+If the file is absent, KERNEL.SKR and 3 seconds are defaults. Invalid
+configuration stops with an error. The initial implementation reads only
+the first directory sector at each level and a <=511-byte config file.
+
+    kernel=KERNEL.SKR
+    timeout=3
+
+The richer GRUB-like grammar below is proposed for the shared future
+ISO backend and subsequent floppy upgrades; it is not parsed yet:
+
+    timeout=3
+    default=system1
+    entry system1 "System/1" {
+        kernel /boot/kernel.skr
+        rootfs /boot/rootfs.iso
+        modules /boot/modules
+    }
+
+The visual identity is orange and light green (VGA bright yellow 0x0E and
+bright green 0x0A on black; the palette can be refined for true-color).
+The small text-mode graphics frontend is not a framebuffer compositor.
+
+## CPU versus platform
+
+Keep SKRN selected by CPU ISA, ABI and memory layout, not machine name.
+SMOD profiles select hardware: graphics, keyboard, storage, timer and
+interrupts. A compatible future C64/MULTIPLAN/1 pair could share a kernel
+if those constraints agree, but platform-specific interrupt and memory
+initialization may need adaptation. The existing floppy embedded early
+modules are a transitional limitation, not the desired final architecture.
+
+## Installer (planned)
+
+A native /sbin/slb-install.prg should validate target and source, detect
+firmware and disk layout, preview changes, preserve partition tables/BPB
+and existing files, back up boot sectors, install stage files, verify
+readback, and provide recovery. The current devfs exposes mounted raw
+boot media read-only, so a native sector-writing installer must wait
+for a controlled writable block API and safe unmount/sync semantics.
+Do not implement it by bypassing filesystem safety. Image creation on
+the build host remains the supported installation path.
