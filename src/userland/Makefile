@@ -20,7 +20,8 @@ SMU_FS_COMMANDS := cat ls mkdir pwd rm touch ln readlink write stat
 SMU_CORE_COMMANDS := echo help history clear sleep true false
 SMU_SYSTEM_COMMANDS := kconfig reboot shutdown sync ps top kill killall renice spawn syslogon whoami id users useradd passwd hostname usermod admdo groupadd groups gpasswd chmod chown chgrp
 SMU_EDITOR_COMMANDS := adatext
-SMU_COMMANDS := $(SMU_FS_COMMANDS) $(SMU_CORE_COMMANDS) $(SMU_SYSTEM_COMMANDS) $(SMU_EDITOR_COMMANDS)
+SMU_DIAG_COMMANDS := bomb
+SMU_COMMANDS := $(SMU_FS_COMMANDS) $(SMU_CORE_COMMANDS) $(SMU_SYSTEM_COMMANDS) $(SMU_EDITOR_COMMANDS) $(SMU_DIAG_COMMANDS)
 
 SMU_FS_OBJS := $(addprefix $(BUILD_DIR)/,$(addsuffix .o,$(SMU_FS_COMMANDS)))
 SMU_CORE_OBJS := $(addprefix $(BUILD_DIR)/,$(addsuffix .o,$(SMU_CORE_COMMANDS)))
@@ -70,6 +71,9 @@ $(SMU_SYSTEM_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/system/%.c $(SMU_DIR)/system/ta
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(SMU_EDITOR_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/editor/%.c | $(BUILD_DIR)
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
+
+$(BUILD_DIR)/bomb.o: $(SMU_DIR)/diagnostics/bomb.c $(ROOT_DIR)/include/system1/wait.h $(ROOT_DIR)/include/system1/unistd.h $(ROOT_DIR)/include/system1/task.h | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/proctest.o: tests/proctest.c | $(BUILD_DIR)

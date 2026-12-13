@@ -25,6 +25,10 @@ GRUB loads SKRN through its embedded Multiboot2 address and entry tags; floppy s
 
 SInit (`/sbin/init.prg`) is the userspace PID 1. Its exit or crash triggers kernel panic. `/etc/inittab` configures supervised login terminals; `fork`, replacement `execve`, `wait` and `waitpid` are available in the native API. Build without SMU using `make all WITH_SMU=0`, or without either userspace component using `make all WITH_SMU=0 WITH_INIT=0`. See [SInit](docs/SINIT.md) for limitations and the optional process test.
 
+## Kernel diagnostics
+
+SMU includes `bomb.prg`, a bounded userspace fault-injection and stability test utility. Run `bomb help` or `bomb all` on a disposable image. See [BOMB](docs/BOMB.md).
+
 ## Documentation
 
 - [Architecture and boot](docs/architecture.md)

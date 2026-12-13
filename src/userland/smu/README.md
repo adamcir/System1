@@ -13,7 +13,8 @@ smu/
 ├── fs/         filesystem/path utilities
 ├── core/       small general-purpose utilities
 ├── editor/     AdaText
-└── system/     System/1 administration utilities
+├── system/     System/1 administration utilities
+└── diagnostics/ kernel stability test utilities
 ```
 
 Examples of installed programs:
@@ -79,6 +80,7 @@ The x86-64 ISO installs native 64-bit SPRG executables, built separately from i3
 - Filesystem: `cat ls mkdir pwd rm touch ln readlink write stat`.
 - Core: `echo help history clear sleep true false`.
 - System: `kconfig reboot shutdown sync ps top kill killall renice spawn syslogon whoami id users useradd passwd hostname usermod admdo groupadd groups gpasswd chmod chown chgrp`.
+- Diagnostics: `bomb` (see [BOMB](../../../docs/BOMB.md)).
 - Shell/editor: `msh`, `adatext`.
 
 MSh supports scripts, conditional commands and file-descriptor redirection. Terminal `ls` supports colors and long symbolic-link listings. See [userspace](../../../docs/userspace.md), [scheduler](../../../docs/scheduler.md) and [Logon](../../../docs/logon.md) for usage and limitations.

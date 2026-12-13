@@ -1,6 +1,7 @@
 #include "system1/unistd.h"
 #include "system1/fcntl.h"
 #include "system1/wait.h"
+#include "system1/ioctl.h"
 
 #define SERVICES 4
 #define LINE_CAP 160
@@ -45,7 +46,9 @@ static void read_table(void){
 int main(void){
     unsigned i;int pid,status;
     if(getpid()!=1)return 1;
-    log_message("System Init (SInit)\n");
+    (void)ioctl(STDOUT_FILENO,TIOCSCOLOR,TTY_COLOR_LIGHT_GREEN);
+    (void)write(STDOUT_FILENO,"System Init (SInit)\n",length("System Init (SInit)\n"));
+    (void)ioctl(STDOUT_FILENO,TIOCSCOLOR,TTY_COLOR_WHITE);
     read_table();
     for(;;){
         while((pid=waitpid(-1,&status,WNOHANG))>0)
