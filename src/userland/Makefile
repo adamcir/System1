@@ -35,9 +35,12 @@ COMMON_OBJS := \
 	$(BUILD_DIR)/syscall.o \
 	$(BUILD_DIR)/errno.o
 
-.PHONY: all check clean
+.PHONY: all check clean smu sinit process-check
 
-all: $(MSH_PRG) $(COMMAND_PRGS) $(BUILD_DIR)/init.prg
+all: smu sinit
+smu: $(MSH_PRG) $(COMMAND_PRGS)
+sinit: $(BUILD_DIR)/init.prg
+process-check: $(BUILD_DIR)/proctest.prg
 
 $(BUILD_DIR):
 	mkdir -p $@
@@ -45,7 +48,7 @@ $(BUILD_DIR):
 $(BUILD_DIR)/crt0.o: crt0.$(ARCH).S | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
-$(BUILD_DIR)/unistd.o: $(ROOT_DIR)/src/lib/user/unistd.c $(ROOT_DIR)/include/system1/task.h $(ROOT_DIR)/include/system1/user.h $(ROOT_DIR)/include/system1/permissions.h $(SMU_DIR)/system/permutil.h | $(BUILD_DIR)
+$(BUILD_DIR)/unistd.o: $(ROOT_DIR)/src/lib/user/unistd.c $(ROOT_DIR)/include/system1/task.h $(ROOT_DIR)/include/system1/user.h $(ROOT_DIR)/include/system1/permissions.h $(ROOT_DIR)/include/system1/unistd.h $(ROOT_DIR)/include/system1/wait.h | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/syscall.o: $(ROOT_DIR)/src/lib/user/syscall.c | $(BUILD_DIR)
@@ -67,6 +70,9 @@ $(SMU_SYSTEM_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/system/%.c $(SMU_DIR)/system/ta
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(SMU_EDITOR_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/editor/%.c | $(BUILD_DIR)
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
+
+$(BUILD_DIR)/proctest.o: tests/proctest.c | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/init.o: sinit/init.c | $(BUILD_DIR)

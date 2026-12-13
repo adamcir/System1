@@ -23,7 +23,7 @@ GRUB loads SKRN through its embedded Multiboot2 address and entry tags; floppy s
 
 ## System Init
 
-SInit (`/sbin/init.prg`) is the userspace PID 1. Its exit or crash triggers kernel panic. `/etc/inittab` configures supervised login terminals; `fork`, replacement `execve`, `wait` and `waitpid` are available in the native API. See [SInit](docs/SINIT.md) for limitations.
+SInit (`/sbin/init.prg`) is the userspace PID 1. Its exit or crash triggers kernel panic. `/etc/inittab` configures supervised login terminals; `fork`, replacement `execve`, `wait` and `waitpid` are available in the native API. Build without SMU using `make all WITH_SMU=0`, or without either userspace component using `make all WITH_SMU=0 WITH_INIT=0`. See [SInit](docs/SINIT.md) for limitations and the optional process test.
 
 ## Documentation
 

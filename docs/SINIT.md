@@ -30,3 +30,18 @@ Run make native-check and make all; test ps, logout, independent VGA/COM1,
 fork/exec/wait and removing SMU on a test image. Full QEMU verification
 is required for all three profiles; the architecture-specific syscall
 frame and fixed memory window remain important constraints.
+
+## Independent build profiles
+
+- `make sinit` builds only init and its userspace library for i386 and x86_64.
+- `make all WITH_SMU=0` packages the kernel, modules and SInit without SMU.
+  SInit stays alive with no login executable.
+- `make all WITH_SMU=0 WITH_INIT=0` packages no SMU or SInit; the passwordless
+  root profile enters KSh, protected profiles stay in kernel-only idle.
+- `make all WITH_TESTS=1` includes the optional process test. Log in and run
+  `/sbin/proctest.prg`; expect PROC TEST PASS. It is not in ordinary images.
+  The test checks fork return values, private stack data, exit/reap status,
+  failure of exec, successful replacement and wait. Run on all profiles.
+
+Back up the floppy image before changing profiles; rebuilding regenerates
+the image and does not guarantee preservation of arbitrary user files.

@@ -77,9 +77,8 @@ mkdir -p "$ROOTFS_BUILD_DIR/bin" "$ROOTFS_BUILD_DIR/boot/modules"
 for module in ${SMOD_MODULES:-com1 cmos}; do
   cp "$ARTIFACT_DIR/modules/i386/${module}.mod" "$ROOTFS_BUILD_DIR/boot/modules/"
 done
-cp "$USERLAND_DIR"/*.prg "$ROOTFS_BUILD_DIR/bin/"
-mkdir -p "$ROOTFS_BUILD_DIR/sbin"
-mv "$ROOTFS_BUILD_DIR/bin/init.prg" "$ROOTFS_BUILD_DIR/sbin/init.prg"
+source "$ROOT_DIR/tools/stage-userland.sh"
+stage_userland "$ROOTFS_BUILD_DIR" "$USERLAND_DIR"
 if [[ -d "$ROOTFS_BUILD_DIR/boot" ]]; then
   cp "$KERNEL_SKRN" "$ROOTFS_BUILD_DIR/boot/KERNEL.SKR"
   cp "$STAGE1" "$ROOTFS_BUILD_DIR/boot/STAGE1.BIN"
@@ -132,12 +131,17 @@ shopt -u nullglob dotglob
 "$MDIR_BIN" -i "$IMG" ::/boot >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/root >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/boot/KERNEL.SKR >/dev/null
+if [[ "${WITH_SMU:-1}" == 1 ]]; then
 "$MDIR_BIN" -i "$IMG" ::/bin/msh.prg >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/bin/sh.prg >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/bin/history.prg >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/bin/adatext.prg >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/bin/write.prg >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/bin/clear.prg >/dev/null
+fi
+if [[ "${WITH_INIT:-1}" == 1 ]]; then
+  "$MDIR_BIN" -i "$IMG" ::/sbin/init.prg >/dev/null
+fi
 "$MDIR_BIN" -i "$IMG" ::/etc/kernel.cfg >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/etc/msh.cfg >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/etc/shells >/dev/null

@@ -28,9 +28,6 @@ jobs:
       - name: Validate native SKRN, SMOD and SPRG formats
         run: make native-check
 
-      - name: Verify portable kernel boundaries
-        run: make check-modularity
-
       - name: Build boot images
         run: |
           make iso-32
@@ -125,3 +122,7 @@ jobs:
 
       - name: Check userspace programs
         run: make -C src/userland check
+
+      - name: Verify portable kernel boundaries
+        if: always()
+        run: make check-modularity

@@ -4,6 +4,12 @@ I386_OBJCOPY ?= $(shell command -v i686-elf-objcopy 2>/dev/null || command -v i6
 X64_OBJCOPY  ?= $(shell command -v x86_64-elf-objcopy 2>/dev/null || command -v x86_64-linux-gnu-objcopy 2>/dev/null || command -v objcopy 2>/dev/null)
 X64_CC       ?= $(shell command -v x86_64-elf-gcc 2>/dev/null || command -v x86_64-linux-gnu-gcc 2>/dev/null || command -v gcc 2>/dev/null)
 X64_LD       ?= $(shell command -v x86_64-elf-ld 2>/dev/null || command -v x86_64-linux-gnu-ld 2>/dev/null || command -v ld 2>/dev/null)
+WITH_SMU ?= 1
+WITH_INIT ?= 1
+WITH_TESTS ?= 0
+USERLAND_TARGETS := $(if $(filter 1,$(WITH_SMU)),smu) $(if $(filter 1,$(WITH_INIT)),sinit) $(if $(filter 1,$(WITH_TESTS)),process-check)
+USERLAND_STAGE_ENV := WITH_SMU=$(WITH_SMU) WITH_INIT=$(WITH_INIT) WITH_TESTS=$(WITH_TESTS)
+
 QEMU32       ?= qemu-system-i386 -m 32M
 QEMU64       ?= qemu-system-x86_64 -m 64M
 QEMUFLP      ?= qemu-system-i386 -m 4M
@@ -251,20 +257,29 @@ $(KERNELFLP_SKRN): $(LDSFLP) tools/linker/skrn-header.ld tools/mkskrn.py $(BUILD
 	mv "$$tmp/kernel" $@
 
 user-programs:
-	$(MAKE) -C src/userland ARCH=i386 all
-	$(MAKE) -C src/userland ARCH=x86_64 all
+	$(if $(strip $(USERLAND_TARGETS)),$(MAKE) -C src/userland ARCH=i386 $(USERLAND_TARGETS),@true)
+	$(if $(strip $(USERLAND_TARGETS)),$(MAKE) -C src/userland ARCH=x86_64 $(USERLAND_TARGETS),@true)
 
-$(ISO32): user-programs $(SMOD_I386_FILES) $(KERNEL32_SKRN) tools/mkiso-i386.sh | $(IMAGE_OUT_DIR)
+.PHONY: sinit process-check
+sinit:
+	$(MAKE) -C src/userland ARCH=i386 sinit
+	$(MAKE) -C src/userland ARCH=x86_64 sinit
+
+process-check:
+	$(MAKE) -C src/userland ARCH=i386 process-check
+	$(MAKE) -C src/userland ARCH=x86_64 process-check
+
+$(ISO32): user-programs $(SMOD_I386_FILES) $(KERNEL32_SKRN) tools/mkiso-i386.sh tools/stage-userland.sh | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkiso-i386.sh
-	SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkiso-i386.sh
+	$(USERLAND_STAGE_ENV) SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkiso-i386.sh
 
-$(ISO64): user-programs $(SMOD_X64_FILES) $(KERNEL64_SKRN) tools/mkiso-x86_64.sh | $(IMAGE_OUT_DIR)
+$(ISO64): user-programs $(SMOD_X64_FILES) $(KERNEL64_SKRN) tools/mkiso-x86_64.sh tools/stage-userland.sh | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkiso-x86_64.sh
-	SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkiso-x86_64.sh
+	$(USERLAND_STAGE_ENV) SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkiso-x86_64.sh
 
-$(IMG32): user-programs $(SMOD_I386_FILES) $(KERNELFLP_SKRN) tools/mkimg-32.sh src/boot/simple32/stage1.asm src/boot/simple32/stage2.asm | $(IMAGE_OUT_DIR)
+$(IMG32): user-programs $(SMOD_I386_FILES) $(KERNELFLP_SKRN) tools/mkimg-32.sh tools/stage-userland.sh src/boot/simple32/stage1.asm src/boot/simple32/stage2.asm | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkimg-32.sh
-	SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkimg-32.sh
+	$(USERLAND_STAGE_ENV) SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkimg-32.sh
 
 iso-32: $(ISO32)
 
