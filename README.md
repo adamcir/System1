@@ -19,7 +19,7 @@ System/1 supports i386 and native x86-64 Ring 3 userspace, including a compact i
 - **SMOD** (`.mod`): System Module, native driver container.
 - **SPRG** (`.prg`): System Program, native userspace executable.
 
-GRUB loads SKRN through its embedded Multiboot2 address and entry tags; floppy stage2 validates the SKRN header directly. GNU toolchain ELF objects and temporary linker output are build internals only, not System/1 executable formats. See [SKRN](docs/SKRN.md).
+SLB loads SKRN directly on ISO and floppy media; the ISO loader provides a Multiboot2-compatible handoff. GNU toolchain ELF objects and temporary linker output are build internals only, not System/1 executable formats. See [SKRN](docs/SKRN.md).
 
 ## System Init
 
@@ -50,7 +50,7 @@ SPRG uses bounded low-address program slots, not a general demand-paged virtual 
 
 ## Requirements on x86_64 Hosts
 
-Install the tools required for building the kernel, System Multi Utils, floppy images, and GRUB-based ISO outputs:
+Install the tools required for building the kernel, System Multi Utils, floppy images, and SLB-based ISO outputs (GRUB tools are retained for independent Multiboot2 validation):
 
 ```sh
 sudo apt update

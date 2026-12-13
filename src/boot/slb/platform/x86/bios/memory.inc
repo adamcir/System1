@@ -1,9 +1,7 @@
 %ifndef SLB_BIOS_MEMORY_INC
 %define SLB_BIOS_MEMORY_INC
-%define MB_INFO 0x5000
 %define MB_MAP (MB_INFO+24)
 %define MAX_MAP 64
-%define LOAD_BASE 0x00100000
 %define IDENTITY_LIMIT 0x04000000
 
 ; E820 map is copied directly into a Multiboot2 type-6 tag.
@@ -64,7 +62,8 @@ slb_memory:
     mov [MB_INFO+12], eax
     mov si, MB_MAP
     mov cx, [map_count]
-    jcxz bad_memory_near
+    test cx, cx
+    jz bad_memory
 .find_usable:
     cmp dword [si+16], 1
     jne .next_region
@@ -117,8 +116,6 @@ slb_memory:
     cmp dword [memory_limit], LOAD_BASE
     jbe bad_memory
     ret
-bad_memory_near:
-    jmp bad_memory
 
 ; Enable the fast A20 gate and verify address independence. Preserve
 ; the bytes at 0000:0500 and FFFF:0510.
