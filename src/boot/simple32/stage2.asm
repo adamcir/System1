@@ -312,6 +312,7 @@ done_loading:
     mov ax, [extended_kib]
     stosd
 
+    call slb_restore_cursor
     call enter_protected_mode
     jmp $
 

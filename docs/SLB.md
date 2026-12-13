@@ -11,7 +11,7 @@ binary that runs on every CPU.
   src/boot/simple32, now branded System Load&Boot. Existing SKRN validation
   and floppy handoff are unchanged.
 - i386 and x86_64 ISO still use GRUB and Multiboot2.
-- Floppy v0.1 has a VGA text-mode UI in yellow/light green, ASCII SLB and 5.25-inch disk artwork, and a real bounded configuration reader. 
+- Floppy v0.1 has a VGA text-mode UI styled after the AdavaLinux installer, white ASCII SL&B and 5.25-inch disk artwork, and a real bounded configuration reader. 
 - Current implementation scope is i386, x86_64 and i386-floppy only. Other CPU/platform backends are future work. The ISO backends, native handoff and richer configuration described below are proposals.
 
 ## Proposed architecture
@@ -109,8 +109,11 @@ ISO backend and subsequent floppy upgrades; it is not parsed yet:
         modules /boot/modules
     }
 
-The visual identity is orange and light green (VGA bright yellow 0x0E and
-bright green 0x0A on black; the palette can be refined for true-color).
+The VGA theme follows the AdavaLinux ncurses installer: white on green,
+black on light gray dialogs, white on blue selection, and white on VGA
+brown (the default VGA approximation of an orange title/footer).
+The logo is white, the separator light green. The platform description
+is omitted and the hardware cursor hidden until kernel handoff.
 The small text-mode graphics frontend is not a framebuffer compositor.
 
 ## CPU versus platform
