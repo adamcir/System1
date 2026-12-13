@@ -79,7 +79,7 @@ and linked at image address zero with `tools/linker/linker.smod.ld` (a
 temporary **build-time** ELF; installed `.mod` files are fully native).
 
 - `com1.mod`: probes and initializes the 16550 COM1 UART at 0x3F8
-  (38400 baud, 8N1) and registers a kernel console serial mirror.
+  (38400 baud, 8N1) and registers the independent COM1 UART endpoint. Kernel boot messages are not mirrored to COM1.
   On machines without a working compatible UART the module is skipped.
 - `cmos.mod`: reads PC AT CMOS RTC with BCD/binary and 12/24-hour handling,
   registers a clock callback and logs the actual clock value at boot.

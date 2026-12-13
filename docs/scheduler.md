@@ -41,7 +41,7 @@ instruction counter. ps includes ready, running, waiting and zombie states.
 
 ## Independent terminals
 
-Userspace SInit (PID 1) supervises separate Ring 3 `/bin/syslogon.prg` sessions on VGA tty1 and COM1 ttyS0 when available. Each login session has its own process, identity, memory, cwd and standard descriptors. Logon is restarted after exit or fault, with retry throttling. Boot diagnostics are mirrored until session startup; UART reception remains polled. See [Logon](logon.md).
+Userspace SInit (PID 1) supervises separate Ring 3 `/bin/syslogon.prg` sessions on VGA tty1 and COM1 ttyS0 when available. Each login session has its own process, identity, memory, cwd and standard descriptors. Logon is restarted after exit or fault, with retry throttling. Boot diagnostics are local to VGA tty1; UART reception remains polled. ttyS0 starts with its independent Logon. See [Logon](logon.md).
 
     make scheduler-check
     make clean
@@ -61,6 +61,6 @@ needed to validate context switching, paging, UART and syscall integration.
 
 The standard command is `make run-img-32`. QEMU defaults to 4 MiB RAM. VGA runs the local Logon; use `make run-img-32 QEMUFLP="qemu-system-i386 -m 4M -serial stdio"` for an interactive COM1 Logon in the host terminal. There is no separate serial boot target or console-selection setting.
 
-The image remains a 1.44 MB FAT12 floppy. The kernel still links below 0x60000 and its paging tables cover the first 4 MiB. The BIOS extended-memory size is passed by stage2 and the allocator uses only reported memory above 1 MiB. The floppy profile has eight process slots (including PID 1); a 1 MiB-only machine no longer has enough memory to start userspace with this scheduler and falls back to KSh. The previous single-shell 1 MiB profile is not retained in this build. The same scheduler and 32-bit context switch as the ISO profile are used. FDC I/O remains synchronous and can briefly delay both terminals. Boot messages are mirrored until shell startup; shell I/O is not mirrored.
+The image remains a 1.44 MB FAT12 floppy. The kernel still links below 0x60000 and its paging tables cover the first 4 MiB. The BIOS extended-memory size is passed by stage2 and the allocator uses only reported memory above 1 MiB. The floppy profile has eight process slots (including PID 1); a 1 MiB-only machine no longer has enough memory to start userspace with this scheduler and falls back to KSh. The previous single-shell 1 MiB profile is not retained in this build. The same scheduler and 32-bit context switch as the ISO profile are used. FDC I/O remains synchronous and can briefly delay both terminals. Boot messages stay on tty1; shell I/O is not mirrored.
 
 Run `make clean && make run-img-32` after pulling. Check `ps` from both terminals, then change their working directories independently and run a command on each. Test `spawn sleep 60`, `top` and `killall sleep`. QEMU integration requires runtime testing.

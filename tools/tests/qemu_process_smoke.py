@@ -1,5 +1,8 @@
 """Run optional process test on fresh images via the serial Logon."""
+import argparse
 import os
+import tempfile
+import shutil
 import pathlib
 import selectors
 import subprocess
@@ -14,7 +17,7 @@ PROFILES = (
                      "file=" + str(IMAGES / "system1-img-32.img") + ",format=raw,if=floppy,snapshot=on"]),
 )
 
-def run(name, args):
+def run(name, args, mode):
     p = subprocess.Popen(args + ["-display", "none", "-serial", "stdio", "-monitor", "none",
                                   "-no-reboot"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT)
@@ -45,11 +48,30 @@ def run(name, args):
         p.stdin.flush()
 
     try:
+        until(b"System/1 Logon (ttyS0)")
         until(b"login: ")
+        # No kernel or SMOD debug messages may precede the serial login.
+        for marker in (b"INFO  ", b"PANIC kernel:", b"SMOD begin:", b"SMOD ready:", b"SMOD rejected:", b"System Init (SInit)"):
+            if marker in log[:cursor]:
+                raise RuntimeError(f"{name}: boot output leaked to ttyS0: {marker!r}")
         send(b"root\r")
         until(b" > ")
-        send(b"/sbin/proctest.prg\r")
-        until(b"PROC TEST PASS")
+        if mode == "process":
+            send(b"/sbin/proctest.prg\r")
+            until(b"PROC TEST PASS")
+        else:
+            start = cursor
+            send(b"cat /proc/modules\r")
+            until(b" > ")
+            listing = log[start:cursor]
+            for module in (b"com1.mod", b"cmos.mod", b"picpit.mod", b"ps2.mod", b"fdc.mod", b"vga.mod"):
+                if mode == "no-vga" and module == b"vga.mod":
+                    if module in listing:
+                        raise RuntimeError(f"{name}: VGA module still active after removal")
+                elif module not in listing:
+                    raise RuntimeError(f"{name}: missing active module {module!r}")
+            send(b"cat /proc/uptime\r")
+            until(b" > ")
         print(name, "PASS")
     finally:
         print(log.decode("utf-8", errors="replace"))
@@ -63,5 +85,16 @@ def run(name, args):
                 p.wait()
 
 if __name__ == "__main__":
-    for name, args in PROFILES:
-        run(name, args)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=("boot", "process", "no-vga"), default="process")
+    mode = parser.parse_args().mode
+    if mode == "no-vga":
+        with tempfile.TemporaryDirectory() as tmp:
+            image = pathlib.Path(tmp) / "no-vga.img"
+            shutil.copyfile(IMAGES / "system1-img-32.img", image)
+            subprocess.run(["mdel", "-i", str(image), "::/boot/modules/vga.mod"], check=True)
+            run("i386-floppy-no-vga", ["qemu-system-i386", "-m", "4M", "-drive",
+                "file=" + str(image) + ",format=raw,if=floppy,snapshot=on"], mode)
+    else:
+        for name, args in PROFILES:
+            run(name, args, mode)

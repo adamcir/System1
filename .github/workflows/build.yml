@@ -34,94 +34,16 @@ jobs:
           make iso-64 WITH_TESTS=1
           make img-32 WITH_TESTS=1
 
-      - name: Test fork, exec and wait on all profiles
-        run: python3 tools/tests/qemu_process_smoke.py
+      - name: Verify clean COM1 Logon and active SMOD modules on all profiles
+        run: python3 tools/tests/qemu_process_smoke.py --mode boot
 
-      - name: Boot floppy and confirm early native SMOD activation
-        run: |
-          set -eu
-          LOG="${RUNNER_TEMP}/system1-floppy-boot.log"
-          timeout 20s qemu-system-i386 -m 4M -display none \
-            -drive file=build/artifacts/images/system1-img-32.img,format=raw,if=floppy \
-            -serial stdio -no-reboot > "$LOG" 2>&1 || rc=$?
-          if [ "${rc:-0}" -ne 0 ] && [ "${rc:-0}" -ne 124 ]; then
-            cat "$LOG"
-            exit 1
-          fi
-          grep -F "Early boot modules activated" "$LOG" || { cat "$LOG"; exit 1; }
-          # A working fallback is not enough: prove every .mod was activated.
-          for module in com1 cmos picpit vga ps2 fdc; do
-            grep -F "${module}.mod" "$LOG" || { cat "$LOG"; exit 1; }
-          done
-          grep -F "Physical filesystem mounted as root" "$LOG" || { cat "$LOG"; exit 1; }
-          grep -F "System Init started (PID 1)" "$LOG" || { cat "$LOG"; exit 1; }
-          grep -F "/dev and /proc live" "$LOG" || { cat "$LOG"; exit 1; }
+      - name: Test fork, exec and wait on all profiles
+        if: success() || failure()
+        run: python3 tools/tests/qemu_process_smoke.py --mode process
 
       - name: Ensure removing vga.mod disables video driver
-        run: |
-          set -eu
-          IMG="${RUNNER_TEMP}/system1-no-vga.img"
-          LOG="${RUNNER_TEMP}/system1-no-vga.log"
-          cp build/artifacts/images/system1-img-32.img "$IMG"
-          mdel -i "$IMG" ::/boot/modules/vga.mod
-          timeout 20s qemu-system-i386 -m 4M -display none \
-            -drive file="$IMG",format=raw,if=floppy \
-            -serial stdio -no-reboot > "$LOG" 2>&1 || rc=$?
-          if [ "${rc:-0}" -ne 0 ] && [ "${rc:-0}" -ne 124 ]; then
-            cat "$LOG"
-            exit 1
-          fi
-          if grep -F "smod: /boot/modules/vga.mod" "$LOG" || \
-             grep -F "smod: vga.mod" "$LOG"; then
-            cat "$LOG"
-            echo "VGA driver activated without vga.mod!"
-            exit 1
-          fi
-          grep -F "Physical filesystem mounted as root" "$LOG" || { cat "$LOG"; exit 1; }
-          grep -F "System Init started (PID 1)" "$LOG" || { cat "$LOG"; exit 1; }
-          grep -F "/dev and /proc live" "$LOG" || { cat "$LOG"; exit 1; }
-
-      - name: Boot i386 and x86_64 GRUB with native SMOD drivers
-        run: |
-          set -eu
-          for arch in i386 x86_64; do
-            if [ "$arch" = "i386" ]; then
-              qemu=qemu-system-i386
-              iso=build/artifacts/images/system1-iso-32.iso
-            else
-              qemu=qemu-system-x86_64
-              iso=build/artifacts/images/system1-iso-x86_64.iso
-            fi
-            LOG="${RUNNER_TEMP}/system1-${arch}.log"
-            # Debug 64-bit exceptions to diagnose any early triple fault.
-            if [ "$arch" = "x86_64" ]; then
-              timeout 20s "$qemu" -m 64M -display none -cdrom "$iso" \
-                -serial stdio -no-reboot -d int,guest_errors \
-                -D "$LOG.cpu" > "$LOG" 2>&1 || rc=$?
-            else
-              timeout 20s "$qemu" -m 64M -display none -cdrom "$iso" \
-                -serial stdio -no-reboot > "$LOG" 2>&1 || rc=$?
-            fi
-            if [ "${rc:-0}" -ne 0 ] && [ "${rc:-0}" -ne 124 ]; then
-              cat "$LOG"
-              exit 1
-            fi
-            unset rc
-            for module in com1 cmos picpit vga ps2 fdc; do
-              grep -F "smod: ${module}.mod" "$LOG" || { cat "$LOG"; tail -n 65 "$LOG.cpu" 2>/dev/null || true; exit 1; }
-            done
-            grep -F "Physical filesystem mounted as root" "$LOG" || { cat "$LOG"; exit 1; }
-            grep -F "System Init started (PID 1)" "$LOG" || { cat "$LOG"; exit 1; }
-            if grep -F "Userspace shell unavailable" "$LOG" ||
-               grep -F "Userspace shell exited" "$LOG"; then
-              cat "$LOG"
-              echo "Expected persistent MSh, not kernel fallback or early exit"
-              exit 1
-            fi
-            # Verify the actual Ring 3 Logon prompt on serial.
-            grep -F "login: " "$LOG" || { cat "$LOG"; exit 1; }
-          grep -F "/dev and /proc live" "$LOG" || { cat "$LOG"; exit 1; }
-          done
+        if: success() || failure()
+        run: python3 tools/tests/qemu_process_smoke.py --mode no-vga
 
       - name: Check userspace programs
         run: make -C src/userland check

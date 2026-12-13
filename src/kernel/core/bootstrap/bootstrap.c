@@ -92,7 +92,6 @@ int bootstrap_start_shell(void) {
         rc=usermode_start_init(path);
         if(rc==1) {
             klog_info("bootstrap","System Init started (PID 1)");
-            display_end_boot_mirror();
             for(;;)usermode_pause();
         }
     }
