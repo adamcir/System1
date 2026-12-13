@@ -72,6 +72,13 @@ a unique directory match is found.
 `write /dev/ttyS0 Hello` targets the COM1 UART module;
 `write /dev/kmsg Hello` adds a message to the kernel log.
 
-The x86_64 boot ISO now installs the same newly built i386 SPRG
-executables as the i386 ISO; the kernel runs them using its IA-32
-compatibility-mode userspace implementation.
+The x86-64 ISO installs native 64-bit SPRG executables, built separately from i386.
+
+## Current command inventory
+
+- Filesystem: `cat ls mkdir pwd rm touch ln readlink write stat`.
+- Core: `echo help history clear sleep true false`.
+- System: `kconfig reboot shutdown sync ps top kill killall renice spawn syslogon whoami id users useradd passwd hostname usermod admdo groupadd groups gpasswd chmod chown chgrp`.
+- Shell/editor: `msh`, `adatext`.
+
+MSh supports scripts, conditional commands and file-descriptor redirection. Terminal `ls` supports colors and long symbolic-link listings. See [userspace](../../../docs/userspace.md), [scheduler](../../../docs/scheduler.md) and [Logon](../../../docs/logon.md) for usage and limitations.
