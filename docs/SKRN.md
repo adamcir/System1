@@ -35,7 +35,7 @@ This is a fixed-address boot format, not a relocatable image or secure boot.
 A Multiboot2 header immediately follows the SKRN header for ISO profiles.
 Its address and entry tags tell GRUB where to load the raw file, which range
 to zero, and where to enter; no ELF parser is needed. The existing Multiboot2
-boot information and module2 contract is unchanged. The floppy stage2 reads
+boot information and module2 contract is unchanged. The System Load&Boot i386 floppy stage2 reads
 the FAT12 file, bounds its cluster count, validates SKRN, and jumps to the
 declared entry. Its linked kernel must end at or below 0x60000.
 
@@ -50,3 +50,5 @@ The native check validates all three SKRN headers, checks the Multiboot2
 adapter with grub-file, validates SMOD and checks both SPRG architectures.
 Actual booting with GRUB and the floppy loader must be tested in QEMU and
 on target hardware.
+
+The portable bootloader roadmap is documented in [System Load&Boot](SLB.md). SKRN v1 and the existing handoff ABIs remain unchanged during this initial migration.

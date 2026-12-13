@@ -17,7 +17,7 @@ jmp short start
 nop
 
 ; BIOS Parameter Block (standard 1.44MB FAT12)
-OEMLabel            db 'SYS1BOOT'
+OEMLabel            db 'SLBBOOT '
 BytesPerSector      dw 512
 SectorsPerCluster   db 1
 ReservedSectors     dw RESERVED_SECTORS

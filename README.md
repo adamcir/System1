@@ -31,6 +31,10 @@ SMU includes `bomb.prg`, a bounded userspace fault-injection and stability test 
 
 Kernel boot logs are displayed only on the local console (`tty1`); COM1 (`ttyS0`) starts with its own Logon. Serial program I/O remains independent.
 
+## System Load&Boot (SLB)
+
+System Load&Boot is the planned portable native bootloader family for System/1 and other systems. The existing i386 FAT12 floppy loader is its first platform backend. ISO builds still use GRUB. C64, PC BIOS disk/ISO and UEFI backends are roadmap items, not supported targets yet. See [System Load&Boot](docs/SLB.md).
+
 ## Documentation
 
 - [Architecture and boot](docs/architecture.md)

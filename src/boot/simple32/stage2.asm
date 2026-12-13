@@ -16,6 +16,11 @@ start:
 
     mov [boot_drive], dl
 
+    ; System Load&Boot: local firmware console, no serial mirror.
+    cld
+    mov si, msg_banner
+    call print
+
     ; Read boot sector BPB
     mov ax, 0
     mov bx, boot_sector
@@ -475,6 +480,7 @@ kernel_entry     dd 0
 clusters_left    dw 0
 extended_kib     dw 0
 
+msg_banner    db 'System Load&Boot (i386 BIOS)', 13, 10, 0
 msg_not_found db 'boot/kernel.skr not found', 0
 msg_badkernel db 'Invalid SKRN kernel', 0
 msg_badfs     db 'FAT12 expected', 0
