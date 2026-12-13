@@ -20,21 +20,7 @@ normal build or boot images.
 
 ## Process model
 
-The i386 implementation executes SPRG code in CPU ring 3. The first process
-model is intentionally synchronous:
-
-```text
-parent shell
-   -> execve("/bin/echo.prg")
-   -> child process RUNNING in ring 3
-   -> _exit(status)
-   -> child ZOMBIE
-   -> parent reaps child
-   -> shell continues
-```
-
-This keeps the UNIX process lifecycle without adding `fork()`, `waitpid()` or
-a scheduler before they are needed.
+All three boot profiles execute architecture-native SPRG programs in Ring 3. The scheduler preempts user tasks, with independent physical memory backing and task contexts. `execve` remains synchronous; `task_spawn` and SMU `spawn` start asynchronous tasks. See [scheduler](scheduler.md) and [Logon](logon.md) for session supervision, identities and permissions.
 
 ## i386 userspace memory
 
@@ -43,7 +29,7 @@ a scheduler before they are needed.
 0x00070000 .. 0x0007FFFF   user stack
 ```
 
-This low placement lets the same program run on the 1 MiB floppy profile.
+This is the historical SPRG image/stack layout; the current scheduler uses a larger remapped task window. The standard floppy profile requires more than 1 MiB for userspace. See [scheduler](scheduler.md).
 Only those pages are user-accessible; kernel pages stay supervisor-only.
 
 ## i386 syscall ABI
@@ -103,7 +89,7 @@ The x86-64 target uses native long-mode ring 3 with 64-bit argc/argv/envp stack 
 
 ## Shell configuration
 
-System/1 keeps shell selection separate from the kernel shell fallback.
+System/1 uses `/etc/kernel.cfg` to select the post-login shell. PID 1 starts Logon first; normal session failure does not automatically enter Kernel Shell.
 
 ```text
 /etc/kernel.cfg   kernel boot/userspace-shell selection
@@ -229,9 +215,7 @@ Globbing expands the final path component against directory entries. Hidden
 names are not matched by `*` or `?` unless the pattern itself begins with
 a dot.
 
-Pipes and file-descriptor redirection are intentionally deferred until the
-process layer has `fork()`, pipes and `dup2()`; MSh does not fake those
-semantics internally.
+File-descriptor redirection is implemented with `open`, `dup` and `dup2`: `<`, `>`, `>>`, `2>` and `2>>`. Pipelines remain unsupported. MSh supports `.msh` scripts and `msh -c`; see [Logon and scripts](logon.md).
 
 ## Reboot and shutdown
 
@@ -300,9 +284,7 @@ a regular file, the bytes are written normally without terminal coloring.
 
 TTY descriptors report `S_IFCHR` through `fstat()`.
 
-System/1 does not yet implement UNIX permission bits. For `access()`,
-`F_OK`, `R_OK` and `X_OK` succeed for an existing object; `W_OK`
-additionally checks whether the active filesystem is writable.
+System/1 now implements restricted owner/group/other rwx permissions and account-based access checks. Metadata is path-based and bounded; see [Logon and permissions](logon.md) for the exact policy and limitations.
 
 The additional syscall numbers are currently:
 
@@ -347,7 +329,7 @@ installed as `/bin/adatext.prg`.
 
 The current version is deliberately line-oriented because the System/1 TTY ABI
 does not yet expose a complete fullscreen terminal/cursor API. This keeps the
-editor reliable on both the normal i386 target and the 1 MiB floppy profile.
+editor reliable on the normal i386 and x86-64 targets and the current 4 MiB floppy profile.
 
 Basic commands:
 
@@ -398,4 +380,4 @@ For example: `ls /dev`, `write /dev/vga0 Hello`, `write /dev/kmsg Test`, `cat /d
 
 ### Separate terminals
 
-Boot diagnostics are mirrored until bootstrap starts the shell. Afterwards the standard descriptors and local console stay on VGA/PS/2. COM1 is not an alias of the local terminal. Its input, output, ANSI line editing and terminal ioctls are separate; an application may open ttyS0 and bind its descriptors to that endpoint. The UART is polled, not interrupt buffered. The existing synchronous exec model still starts only one shell by default. Independent simultaneously running MSh sessions require process scheduling, private address spaces and session startup; this change does not implement those.
+Boot diagnostics are mirrored until bootstrap starts the shell. Afterwards the standard descriptors and local console stay on VGA/PS/2. COM1 is not an alias of the local terminal. Its input, output, ANSI line editing and terminal ioctls are separate; an application may open ttyS0 and bind its descriptors to that endpoint. The UART is polled, not interrupt buffered. PID 1 now starts and supervises independent Logon sessions on both available terminals. Each session has its own task context and identity. See [scheduler](scheduler.md) and [Logon](logon.md).
