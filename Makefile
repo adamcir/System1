@@ -7,8 +7,14 @@ X64_LD       ?= $(shell command -v x86_64-elf-ld 2>/dev/null || command -v x86_6
 WITH_SMU ?= 1
 WITH_INIT ?= 1
 WITH_TESTS ?= 0
-USERLAND_TARGETS := $(if $(filter 1,$(WITH_SMU)),smu) $(if $(filter 1,$(WITH_INIT)),sinit) $(if $(filter 1,$(WITH_TESTS)),process-check)
-USERLAND_STAGE_ENV := WITH_SMU=$(WITH_SMU) WITH_INIT=$(WITH_INIT) WITH_TESTS=$(WITH_TESTS)
+PANIC_TEST ?= 0
+ifeq ($(PANIC_TEST),1)
+IMAGE_SUFFIX := -panic
+else
+IMAGE_SUFFIX :=
+endif
+USERLAND_TARGETS := $(if $(filter 1,$(WITH_SMU)),smu) $(if $(filter 1,$(WITH_INIT)),sinit) $(if $(filter 1,$(WITH_TESTS)),process-check) $(if $(filter 1,$(PANIC_TEST)),bomb)
+USERLAND_STAGE_ENV := WITH_SMU=$(WITH_SMU) WITH_INIT=$(WITH_INIT) WITH_TESTS=$(WITH_TESTS) PANIC_TEST=$(PANIC_TEST)
 
 QEMU32       ?= qemu-system-i386 -m 32M
 QEMU64       ?= qemu-system-x86_64 -m 64M
@@ -61,9 +67,9 @@ SMOD_DRIVERS := com1 cmos picpit vga ps2 fdc
 SMOD_I386_FILES := $(addprefix $(BUILD_OUT)/modules/i386/,$(addsuffix .mod,$(SMOD_DRIVERS)))
 SMOD_X64_FILES := $(addprefix $(BUILD_OUT)/modules/x86_64/,$(addsuffix .mod,$(SMOD_DRIVERS)))
 
-ISO32 := $(IMAGE_OUT_DIR)/system1-iso-32.iso
-ISO64 := $(IMAGE_OUT_DIR)/system1-iso-x86_64.iso
-IMG32 := $(IMAGE_OUT_DIR)/system1-img-32.img
+ISO32 := $(IMAGE_OUT_DIR)/system1-iso-32$(IMAGE_SUFFIX).iso
+ISO64 := $(IMAGE_OUT_DIR)/system1-iso-x86_64$(IMAGE_SUFFIX).iso
+IMG32 := $(IMAGE_OUT_DIR)/system1-img-32$(IMAGE_SUFFIX).img
 
 COMMON_MODULE_INCLUDES := $(foreach m,$(MODULES),-I$(COMMON_MODULE_DIR)/$(m))
 I386_MODULE_INCLUDES := $(foreach m,$(MODULES),-I$(KDIR_I386)/modules/$(m))
@@ -146,6 +152,7 @@ help:
 	@echo "  iso-32            Build i386 GRUB ISO ($(ISO32))"
 	@echo "  iso-64            Build x86_64 GRUB ISO ($(ISO64))"
 	@echo "  img-32            Build i386 floppy image ($(IMG32))"
+	@echo "  PANIC_TEST=1      Build/run separate intentional PID 1 panic images"
 	@echo "  run-32            Run i386 ISO in QEMU"
 	@echo "  run-64            Run x86_64 ISO in QEMU"
 	@echo "  run-img-32        Run floppy image in QEMU"

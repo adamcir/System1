@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+IMAGE_SUFFIX=""
+if [[ "${PANIC_TEST:-0}" == 1 ]]; then IMAGE_SUFFIX="-panic"; fi
 STAGE_DIR="$ROOT_DIR/build/staging/iso32"
 ROOTFS_SRC_DIR="$ROOT_DIR/rootfs/i386"
 ROOTFS_BUILD_DIR="$ROOT_DIR/build/staging/rootfs-iso32"
@@ -9,7 +11,7 @@ ROOTFS_ISO_TMP="$ROOT_DIR/build/staging/rootfs-iso32.iso"
 KERNEL_SKRN="$ROOT_DIR/build/artifacts/i386/kernel.skr"
 USERLAND_DIR="$ROOT_DIR/src/userland/build/i386"
 ROOTFS_ISO="$STAGE_DIR/boot/rootfs.iso"
-OUT_ISO="$ROOT_DIR/build/artifacts/images/system1-iso-32.iso"
+OUT_ISO="$ROOT_DIR/build/artifacts/images/system1-iso-32${IMAGE_SUFFIX}.iso"
 
 rm -rf "$STAGE_DIR"
 rm -rf "$ROOTFS_BUILD_DIR"

@@ -2,12 +2,14 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+IMAGE_SUFFIX=""
+if [[ "${PANIC_TEST:-0}" == 1 ]]; then IMAGE_SUFFIX="-panic"; fi
 BUILD_DIR="$ROOT_DIR/build"
 ARTIFACT_DIR="$BUILD_DIR/artifacts"
 STAGING_DIR="$BUILD_DIR/staging/floppy"
 ROOTFS_SRC_DIR="$ROOT_DIR/rootfs/i386-floppy"
 ROOTFS_BUILD_DIR="$BUILD_DIR/staging/rootfs-img32"
-IMG="$ARTIFACT_DIR/images/system1-img-32.img"
+IMG="$ARTIFACT_DIR/images/system1-img-32${IMAGE_SUFFIX}.img"
 STAGE1="$STAGING_DIR/stage1.bin"
 STAGE2="$STAGING_DIR/stage2.bin"
 KERNEL_SKRN="$ARTIFACT_DIR/i386-floppy/kernel.skr"

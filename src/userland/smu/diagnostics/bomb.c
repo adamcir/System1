@@ -143,16 +143,32 @@ static const struct test tests[]={
     {"pid1","PID 1 kill protection",pid1_probe}
 };
 #define TEST_COUNT (sizeof(tests)/sizeof(tests[0]))
+/* Deliberate panic uses the existing PID 1 lifecycle rule, not a new
+ * syscall. Only the explicitly selected boot-test image uses this path. */
+static int panic_test(void){
+    if(getpid()!=1){
+        out("BOMB: deliberate panic requires the separate PID 1 test image.\n");
+        out("On the build host: make run-32 PANIC_TEST=1\n");
+        out("Also: make run-64 PANIC_TEST=1 or make run-img-32 PANIC_TEST=1\n");
+        return 2;
+    }
+    color(TTY_COLOR_LIGHT_RED);
+    out("BOMB: intentional kernel panic (PID 1 exit)\n");
+    color(TTY_COLOR_WHITE);
+    _exit(1);
+}
 static void help(void){
     unsigned i;
     out("BOMB - System/1 kernel stability diagnostics\n");
     out("Use a disposable QEMU image. Faults must not crash the kernel.\n");
     out("bomb <test|all|help>\n\n");
     for(i=0;i<TEST_COUNT;++i){out("  ");out(tests[i].name);out(" - ");out(tests[i].description);out("\n");}
-    out("  all - run each test once\n");
+    out("  all - run each non-destructive test once\n");
+    out("  panic - intentional panic, PID 1 test image only\n");
 }
 static int run(const char* choice){
     unsigned i;int rc,failed=0,skipped=0;
+    if(same(choice,"panic"))return panic_test();
     if(same(choice,"help")||same(choice,"--help")){help();return 0;}
     for(i=0;i<TEST_COUNT;++i){
         if(same(choice,tests[i].name)){
@@ -173,6 +189,9 @@ static int run(const char* choice){
 }
 int main(int argc,char** argv){
     char input[32];int n;unsigned i;
+    /* The test image explicitly selects this alternate boot executable. */
+    if(getpid()==1 && argc>0 && same(argv[0],"/sbin/panic.prg"))
+        return panic_test();
     if(argc==2&&same(argv[1],"--exec-child"))return 23;
     if(argc==2)return run(argv[1]);
     if(argc!=1){help();return 2;}

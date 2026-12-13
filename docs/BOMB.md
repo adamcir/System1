@@ -6,7 +6,7 @@ exceptions. No kernel panic hook or additional kernel syscall is required.
 
 Use disposable QEMU images and back up writable floppy images. A healthy
 kernel rejects invalid requests and terminates only the faulting process.
-A kernel panic, hang, or unexpected return is a regression, not success.
+A kernel panic, hang, or unexpected return is a regression during ordinary stability tests. The explicit panic boot test below is the exception.
 
 Run `bomb` to select a test interactively or `bomb help` for the list.
 `bomb all` runs each test once. Individual tests:
@@ -31,6 +31,22 @@ do not modify persistent files, and use only the current System/1 ABI.
 The program cannot report a kernel hang or panic after it occurs;
 observe the VM externally.
 
-To check the deliberate PID 1 panic policy, use the separate boot test
-described in SINIT.md on a disposable image. BOMB does not attempt to
-bypass PID 1 protection or force a panic via privileged kernel code.
+## Intentional kernel panic
+
+To test the real kernel panic screen, use a dedicated boot image:
+
+    make run-32 PANIC_TEST=1
+    make run-64 PANIC_TEST=1
+    make run-img-32 PANIC_TEST=1
+
+The flag creates separate `*-panic.iso` / `*-panic.img` files, leaving
+ordinary boot images untouched. It sets init=/sbin/panic.prg in the staged
+root filesystem and copies BOMB to that path. BOMB runs as PID 1 and
+deliberately exits; the kernel's existing PID 1 termination policy
+triggers the real panic handler. No kernel changes or fake screen.
+
+Ordinary `bomb panic` prints these host commands and does not crash the
+running system. `bomb all` never includes the intentional panic test.
+To manually use the same path in a custom boot setup, configure BOMB as
+PID 1 and select `panic` at its prompt. Use disposable images only.
+

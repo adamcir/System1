@@ -20,4 +20,9 @@ stage_userland() {
   if [[ "${WITH_TESTS:-0}" == 1 ]]; then
     cp "$programs/proctest.prg" "$stage/sbin/"
   fi
+  if [[ "${PANIC_TEST:-0}" == 1 ]]; then
+    cp "$programs/bomb.prg" "$stage/sbin/panic.prg"
+    # Change only the staged configuration, never the source or normal image.
+    printf "version=2\ninit=/sbin/panic.prg\n" > "$stage/etc/kernel.cfg"
+  fi
 }

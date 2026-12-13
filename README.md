@@ -27,7 +27,7 @@ SInit (`/sbin/init.prg`) is the userspace PID 1. Its exit or crash triggers kern
 
 ## Kernel diagnostics
 
-SMU includes `bomb.prg`, a bounded userspace fault-injection and stability test utility. Run `bomb help` or `bomb all` on a disposable image. See [BOMB](docs/BOMB.md).
+SMU includes `bomb.prg`, a bounded userspace fault-injection and stability test utility. Run `bomb help` or `bomb all` on a disposable image. For a deliberate kernel panic screen test, run `make run-32 PANIC_TEST=1` (also `run-64` and `run-img-32`). See [BOMB](docs/BOMB.md).
 
 ## Documentation
 

@@ -36,12 +36,13 @@ COMMON_OBJS := \
 	$(BUILD_DIR)/syscall.o \
 	$(BUILD_DIR)/errno.o
 
-.PHONY: all check clean smu sinit process-check
+.PHONY: all check clean smu sinit process-check bomb
 
 all: smu sinit
 smu: $(MSH_PRG) $(COMMAND_PRGS)
 sinit: $(BUILD_DIR)/init.prg
 process-check: $(BUILD_DIR)/proctest.prg
+bomb: $(BUILD_DIR)/bomb.prg
 
 $(BUILD_DIR):
 	mkdir -p $@
