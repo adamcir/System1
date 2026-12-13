@@ -1,16 +1,16 @@
 # System Native Binaries and Module Migration
 
-Status: **incremental implementation**, not yet runtime loadable.
+Status: **SMOD v1 executable modules and SPRG v1 programs are implemented**. The following phase notes describe historical development; current module behavior is documented in [SMOD](SMOD.md).
 
 ## Native formats
 
 - **SKRN**: kernel image, `.bin` (planned custom header; current boot images remain ELF for compatibility).
-- **SMOD**: loadable kernel module, `.mod` (planned custom relocatable format).
+- **SMOD**: loadable kernel module, `.mod` (implemented self-contained executable format; general relocation support remains planned).
 - **SPRG**: userspace program, `.prg` (existing custom format, unchanged).
 
 ELF may be supported separately but is **not** the internal native binary format.
 
-## Module boundary, phase 1
+## Historical module boundary, phase 1
 
 `src/kernel/core/tty/display.h` defines architecture-neutral
 `system_display_ops_t`. TTY uses this interface and does not include
@@ -27,7 +27,7 @@ Do not delete VGA sources or disable the VGA build module yet.
 display implementation is a driver. The future loader may register a
 replacement display driver with the same ABI.
 
-## Driver separation, phase 2
+## Historical driver separation, phase 2
 
 Hardware-specific PC VGA and PS/2 code is now located in
 `src/kernel/drivers/pc/`, not `src/kernel/core/`.
