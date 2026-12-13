@@ -38,26 +38,21 @@ examples/                  example System/1 programs
 
 The kernel does not depend on a userspace `init` yet.
 
-Current boot order:
+Current boot flow (schematic):
 
 ```text
 bootloader
-  -> architecture kernel entry
-  -> register PC display and input drivers
-  -> paging / memory / interrupts / keyboard
-  -> kernel bootstrap
-  -> RAMFS mounted as /
-  -> optional FAT12 or ISO9660 detection
-  -> physical filesystem used as backing media when available
-  -> syscalls
-  -> built-in kernel shell
+  -> architecture entry and minimal CPU/paging setup
+  -> early SMOD loader
+  -> memory, IRQ and boot-media initialization
+  -> bootstrap VFS / RAMFS and physical root selection
+  -> filesystem-stage SMOD loading and live /dev, /proc
+  -> userspace services and scheduler
+  -> PID 1 Logon supervisor
+  -> independent syslogon.prg sessions -> configured MSh
 ```
 
-RAMFS is mandatory. Physical media is optional: failure to find or mount a
-physical filesystem must not prevent the built-in shell from starting.
-
-When executable process loading is ready, the kernel bootstrap can hand off to
-an `init.prg` process instead of starting the built-in shell directly.
+RAMFS is the bootstrap/fallback filesystem. PID 1 supervises Logon and retries failures rather than automatically dropping to Kernel Shell. See [SMOD](SMOD.md), [scheduler](scheduler.md) and [Logon](logon.md).
 
 
 ## Floppy memory model
@@ -66,7 +61,7 @@ The i386 floppy target does not mirror the complete 1.44 MB disk in RAM.
 The stage-2 loader keeps only the FAT12 boot sector, FAT and root-directory
 metadata in low memory. File and subdirectory sectors are read through the
 floppy controller on demand. This keeps RAMFS independent from the physical
-disk image and avoids requiring memory at 0x00200000 on the 1 MiB profile.
+disk image and avoids requiring memory at 0x00200000 on the historical low-memory profile. The current standard floppy QEMU target uses 4 MiB RAM.
 
 
 ## Live physical filesystem mode
@@ -88,8 +83,7 @@ rm /root/file.txt
 ```
 
 There is no dirty-file queue and shutdown/reboot does not ask whether changes
-should be saved. RAMFS is empty by default for now; it does not pre-create
-`/dev`, `/tmp`, `/run` or `/mnt`. The floppy image source currently
+should be saved. `/dev` and `/proc` are live virtual mounts rather than physical directory contents. The floppy image source currently
 contains only the intended persistent top-level trees such as `/boot` and
 `/root`.
 
