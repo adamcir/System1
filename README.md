@@ -2,7 +2,29 @@
 
 System/1 is a small educational operating system written mainly in C and assembly. It uses a custom kernel, its own SPRG executable format, and the System Multi Utils userspace with MultiShell (MSh) and AdaText.
 
-The main working target is i386, including a compact floppy profile (4 MiB RAM by default). An x86-64 kernel target is also built. FAT12 is used for writable floppy media and ISO9660 for CD images. QEMU is the recommended environment for testing.
+System/1 supports i386 and native x86-64 Ring 3 userspace, including a compact i386 floppy profile (4 MiB RAM by default). FAT12 provides writable floppy storage; ISO9660 is read-only. QEMU is the recommended test environment.
+
+## Current features
+
+- Single-CPU preemptive weighted scheduler, independent task memory backing, synchronous `execve` and asynchronous `spawn`; `ps`, `top`, `renice`, `kill`, `killall`.
+- Early and filesystem-stage SMOD loading: COM1, CMOS RTC, PIC/PIT, VGA, PS/2 and floppy controller; live VFS device and process files under `/dev` and `/proc`.
+- Independent VGA and COM1 login sessions supervised by PID 1; automatic Logon restart, per-session identity and working directory.
+- Root and guest accounts, optional passwords, PBKDF2-HMAC-SHA-256 authentication, groups and owner/group/other file permissions; `admdo` requires admdoers membership and the root password for non-root callers.
+- MSh history, editing, path completion, globbing, conditional commands, stream redirection and `.msh` scripts; colored `ls`, symbolic links and recursive removal.
+- WORLD / WARE profile: explicit passwordless root-only configuration for a trusted host.
+
+## Documentation
+
+- [Architecture and boot](docs/architecture.md)
+- [Userspace and shell](docs/userspace.md)
+- [Scheduler](docs/scheduler.md)
+- [Logon, accounts, groups and permissions](docs/logon.md)
+- [Native modules](docs/SMOD.md) and [native formats](docs/NATIVE_FORMATS.md)
+- [System Multi Utils](src/userland/smu/README.md)
+
+## Current limitations
+
+SPRG uses bounded low-address program slots, not a general demand-paged virtual address space. The scheduler is single-CPU; general POSIX signals, fork/waitpid and pipelines are not supported. ISO account changes are volatile. FAT12 permissions are path-based with bounded metadata; access control is not a hardened sandbox. Passwordless default accounts are for trusted development. General HDD/SSD installation, networking and broad PC hardware support are not claimed here.
 
 ## Requirements on x86_64 Hosts
 
@@ -12,7 +34,7 @@ Install the tools required for building the kernel, System Multi Utils, floppy i
 sudo apt update
 sudo apt install -y \
   build-essential gcc-multilib nasm xorriso mtools dosfstools perl \
-  grub-pc-bin grub-common qemu-system-x86
+  grub-pc-bin grub-common qemu-system-x86 python3
 ```
 
 ## Download the Sources
@@ -111,7 +133,7 @@ make run-32
 make run-64
 ```
 
-The x86-64 target builds native 64-bit SMU and runs SPRG v1 programs in long-mode ring 3. The current synchronous process model and low-address program slots remain.
+The x86-64 target builds native 64-bit SMU and runs SPRG v1 programs in long-mode ring 3. Synchronous exec and asynchronous task spawning coexist; low-address program slots remain.
 
 ### i386 Floppy
 
@@ -119,14 +141,20 @@ The x86-64 target builds native 64-bit SMU and runs SPRG v1 programs in long-mod
 make run-img-32
 ```
 
-The floppy target uses a writable FAT12 root filesystem. The normal `make run-img-32` command starts independent VGA and COM1 shell sessions with 4 MiB RAM by default. The older 1 MiB single-shell configuration is no longer supported for userspace.
+The floppy target uses a writable FAT12 root filesystem. The normal `make run-img-32` command uses 4 MiB RAM by default and starts independent VGA and COM1 Logon sessions when the devices are available. To interact with COM1 on the host, configure a serial backend, e.g. `make run-img-32 QEMUFLP="qemu-system-i386 -m 4M -serial stdio"`. The older 1 MiB single-shell configuration is no longer supported for userspace.
 
 ---
 *System/1 - by Adam Cir (Adava), Adava Software / Adava Development in 2026. The OS is under license GPLv3.*
 
 
-The built-in Kernel Shell is a recovery environment. It provides filesystem
-recovery commands such as `pwd`, `cd`, `ls`, `cat`, `stat`,
-`mkdir`, `touch`, `write`, `rm`, and `sync`, plus diagnostic commands
-such as `history`, `ticks`, `fsstat`, and `mmstat`. Use `shell` to
-attempt to start the configured userspace shell again.
+## Recovery and validation
+
+The built-in Kernel Shell provides filesystem and diagnostic operations. Normal Logon exit or failure is supervised by PID 1 and does not automatically enter Kernel Shell; a damaged root filesystem may require offline repair.
+
+```sh
+make smod-check
+make scheduler-check
+make password-check
+```
+
+These host checks do not replace interactive QEMU or physical hardware testing.
