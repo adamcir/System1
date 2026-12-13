@@ -10,7 +10,7 @@ contains a System-defined header and executable bytes.
 |---|---|---|
 | 0 | Magic = `SMOD` | 4 |
 | 4 | Format version = 1 | 2 |
-| 6 | System Module API version = 3 | 2 |
+| 6 | System Module API version = 4 | 2 |
 | 8 | CPU architecture: 1=i386, 2=x86_64 | 2 |
 | 10 | Flags = 1 (executable) | 2 |
 | 12 | Header/image offset = 32 | 4 |
@@ -21,7 +21,7 @@ contains a System-defined header and executable bytes.
 
 The current entrypoint uses `int entry(const smod_api_v3_t*)` and
 provides kernel-managed registration of UART, RTC, display, input, IRQ
-controller/timer and floppy controller drivers. The API is ABI revision 3,
+controller/timer and floppy controller drivers. The current API is ABI revision 4 (including UART receive),
 while the on-disk format remains revision 1. The loader performs
 strict header, file length and architecture checks, copies the program into
 kernel-managed memory, clears BSS, calls the entry and retains successful
@@ -30,10 +30,7 @@ is mounted. Invalid/unsupported modules are skipped without preventing boot.
 
 This **initial executable subset** is deliberately limited to
 self-contained position-independent images with **no unresolved relocations**.
-The compiler's ELF object files are only a build-time intermediate. Before
-shipping VGA/PS2 drivers as SMOD, implement relocations, import/export
-resolution, dependency order, integrity policy and a safe bootstrap path.
-Built-in PC console and keyboard drivers remain necessary for early boot.
+The compiler's ELF object files are only a build-time intermediate. General relocations, import/export resolution, dependency management and integrity policy remain future work. VGA and PS/2 already load as native modules; see the current device behavior below.
 
 ## Build
 
@@ -49,7 +46,11 @@ with a different CPU architecture ID and corresponding architecture-specific
 code generator/entry calling convention, **not an x86 binary**.
 
 
-## Driver isolation: PC interrupt controllers
+## Historical development notes
+
+The following sections record earlier bootstrap milestones, including superseded ABI revisions and memory profiles. For current device behavior see the final sections below.
+
+### Driver isolation: PC interrupt controllers
 
 System/1 generic interrupt dispatch now uses the `system_irq_chip_ops_t`
 registry. Hardware-specific 8259 PIC / 8253 PIT I/O lives in
@@ -171,9 +172,9 @@ Removing all built-in boot backends safely also requires a real
 pre-kernel device discovery/driver manager and a memory map compatible
 with the floppy's 1 MiB constraint.
 
-## Boot validation
+## Historical boot validation
 
-CI validates native module structure and then boots the 1 MiB floppy
+Earlier CI validation targeted the historical 1 MiB floppy
 image and the i386/x86_64 GRUB ISO images in QEMU. It verifies that
 every configured native driver has registered, the physical filesystem
 mounts, and boot continues to the configured user shell. This tests
@@ -181,7 +182,7 @@ module activation, not every individual hardware operation (such as
 keyboard input or editing a text line); interactive device behavior
 must also be tested on the target hardware.
 
-## VFS, /dev and /proc and optional display
+## Current VFS, /dev and /proc and optional display
 
 The kernel provides live `devfs` and `procfs` virtual mounts at
 `/dev` and `/proc` across FAT12, ISO9660 and RAMFS. Their entries are
@@ -207,5 +208,9 @@ The kernel exposes active virtual character devices through VFS:
 `/dev/ttyS0` (COM1 output via the native SMOD) and `/dev/kmsg`
 (kernel logger output). `write()`, `read()` and `isatty()` operate
 on actual device callbacks; these nodes are never stored on physical
-disk. The serial device currently supports transmission only.
+disk. COM1 supports transmit and polled receive through ABI revision 4. VGA and COM1 have independent supervised Logon sessions; see [Logon](logon.md).
 
+
+## Current validation and limits
+
+The standard floppy run target uses 4 MiB RAM. Rebuild all modules when changing the module ABI (`make smod-check`). Runtime removal, arbitrary relocation and dependency resolution are not documented as supported. A module is trusted kernel code, not a sandboxed application. Host validation does not establish hardware or QEMU runtime correctness.
