@@ -30,9 +30,12 @@ jobs:
 
       - name: Build boot images
         run: |
-          make iso-32
-          make iso-64
-          make img-32
+          make iso-32 WITH_TESTS=1
+          make iso-64 WITH_TESTS=1
+          make img-32 WITH_TESTS=1
+
+      - name: Test fork, exec and wait on all profiles
+        run: python3 tools/tests/qemu_process_smoke.py
 
       - name: Boot floppy and confirm early native SMOD activation
         run: |

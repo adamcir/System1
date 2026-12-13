@@ -46,46 +46,42 @@ static int shell_exists(const char* path) {
 }
 
 static int write_kernel_shell(const char* path) {
-    char data[CFG_CAP];
-    unsigned p = 0u;
-    unsigned i;
-    int fd;
-    const char* a =
-        "# System/1 kernel configuration\n"
-        "version=2\n"
-        "init=/sbin/init.prg\n"
-        "shell=";
-    const char* b =
-        "\nshells=/etc/shells\n"
-        "fallback=kernel\n";
-
-    if (u_streq(path, "/bin/syslogon.prg")) {
-        u_err("kconfig: logon is mandatory, select a post-login shell\n"); return 1;
+    char old[CFG_CAP], data[CFG_CAP];
+    unsigned p=0u,i=0u,j;
+    int n,fd;
+    const char* key="shell=";
+    if (u_streq(path, "/bin/syslogon.prg") || !shell_exists(path)) {
+        u_err("kconfig: invalid post-login shell\n"); return 1;
     }
-    if (!shell_exists(path)) {
-        u_err("kconfig: selected shell does not exist\n");
-        return 1;
+    n=read_file("/etc/kernel.cfg",old,sizeof(old));
+    if(n<0 || (unsigned)n>=sizeof(old)-1u){
+        u_err("kconfig: configuration missing or too large\n");return 1;
     }
-
-    for (i = 0u; a[i] != '\0' && p + 1u < sizeof(data); ++i) data[p++] = a[i];
-    for (i = 0u; path[i] != '\0' && p + 1u < sizeof(data); ++i) data[p++] = path[i];
-    for (i = 0u; b[i] != '\0' && p + 1u < sizeof(data); ++i) data[p++] = b[i];
-
-    fd = open("/etc/kernel.cfg", O_CREAT | O_TRUNC | O_WRONLY);
-    if (fd < 0) {
-        u_err("kconfig: filesystem is read-only or unavailable\n");
-        return 1;
+    /* Preserve init= and all other independent configuration keys. */
+    while(i<(unsigned)n){
+        unsigned start=i,end,k;
+        while(i<(unsigned)n && old[i]!='\n' && old[i]!='\r')++i;
+        end=i;
+        while(i<(unsigned)n && (old[i]=='\n'||old[i]=='\r'))++i;
+        for(k=0;key[k] && start+k<end && key[k]==old[start+k];++k){}
+        if(!key[k])continue;
+        if(p+end-start+1u>=sizeof(data))return 1;
+        for(j=start;j<end;++j)data[p++]=old[j];
+        data[p++]='\n';
     }
-    if (write(fd, data, p) < 0) {
-        (void)close(fd);
-        u_err("kconfig: write failed\n");
-        return 1;
+    for(j=0;key[j];++j){if(p+1u>=sizeof(data))return 1;data[p++]=key[j];}
+    for(j=0;path[j];++j){
+        if(p+1u>=sizeof(data)||path[j]=='\r'||path[j]=='\n')return 1;
+        data[p++]=path[j];
     }
+    if(p>=sizeof(data))return 1;
+    data[p++]='\n';
+    fd=open("/etc/kernel.cfg",O_WRONLY|O_TRUNC);
+    if(fd<0){u_err("kconfig: configuration is read-only or unavailable\n");return 1;}
+    n=write(fd,data,p);
     (void)close(fd);
-
-    u_puts("Selected shell: ");
-    u_puts(path);
-    u_puts("\nTakes effect on next login.\n");
+    if(n!=(int)p){u_err("kconfig: write failed\n");return 1;}
+    u_puts("Selected shell: ");u_puts(path);u_puts("\nTakes effect on next login.\n");
     return 0;
 }
 

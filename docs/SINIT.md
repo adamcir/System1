@@ -45,3 +45,5 @@ frame and fixed memory window remain important constraints.
 
 Back up the floppy image before changing profiles; rebuilding regenerates
 the image and does not guarantee preservation of arbitrary user files.
+
+CI builds fresh optional process-test images and exercises them through serial Logon. To test PID 1 termination manually, use a disposable image and select `init=/bin/true.prg` in kernel.cfg; its successful exit must panic the kernel. Normal kill rejects PID 1. Restore the configuration offline afterward.

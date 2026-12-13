@@ -304,6 +304,7 @@ static void finish_task(task_t* t, int status, int signal) {
     t->wait_status = signal ? signal : ((status & 255) << 8);
     uint32_t i;
     task_t* parent = find_task(t->proc->ppid);
+    fd_core_table_destroy(&t->proc->fd_table);
     t->proc->exit_status = status;
     t->proc->state = PROCESS_STATE_ZOMBIE;
     t->wake = 0u;
@@ -315,6 +316,7 @@ static void finish_task(task_t* t, int status, int signal) {
         for (i = 1u; i < PROCESS_MAX; ++i) {
             task_t* member = &tasks[i];
             if (member == t || !member->proc || member->proc->session != t->proc->session) continue;
+            fd_core_table_destroy(&member->proc->fd_table);
             member->proc->state = PROCESS_STATE_ZOMBIE;
             member->proc->exit_status = 137;
             member->wait_status = 9;
@@ -518,7 +520,7 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     if (tty) {
         int fd = posix_open(tty, FS_O_RDWR);
         /* Preserve the real open/dup error for the session supervisor. */
-        rc = fd < 0 ? fd : posix_dup2(fd, 0);
+        rc = fd < 0 ? fd : (posix_isatty(fd) > 0 ? posix_dup2(fd, 0) : -POSIX_ENOTTY);
         if (rc >= 0) rc = posix_dup2(fd, 1);
         if (rc >= 0) rc = posix_dup2(fd, 2);
         if (rc < 0) {
