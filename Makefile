@@ -67,6 +67,7 @@ SMOD_DRIVERS := com1 cmos picpit vga ps2 fdc
 SMOD_I386_FILES := $(addprefix $(BUILD_OUT)/modules/i386/,$(addsuffix .mod,$(SMOD_DRIVERS)))
 SMOD_X64_FILES := $(addprefix $(BUILD_OUT)/modules/x86_64/,$(addsuffix .mod,$(SMOD_DRIVERS)))
 
+SLB_SOURCES := $(shell find src/boot/slb -type f)
 ISO32 := $(IMAGE_OUT_DIR)/system1-iso-32$(IMAGE_SUFFIX).iso
 ISO64 := $(IMAGE_OUT_DIR)/system1-iso-x86_64$(IMAGE_SUFFIX).iso
 IMG32 := $(IMAGE_OUT_DIR)/system1-img-32$(IMAGE_SUFFIX).img
@@ -149,8 +150,8 @@ check-modularity:
 
 help:
 	@echo "Targets:"
-	@echo "  iso-32            Build i386 GRUB ISO ($(ISO32))"
-	@echo "  iso-64            Build x86_64 GRUB ISO ($(ISO64))"
+	@echo "  iso-32            Build i386 SLB ISO ($(ISO32))"
+	@echo "  iso-64            Build x86_64 SLB ISO ($(ISO64))"
 	@echo "  img-32            Build i386 floppy image ($(IMG32))"
 	@echo "  PANIC_TEST=1      Build/run separate intentional PID 1 panic images"
 	@echo "  run-32            Run i386 ISO in QEMU"
@@ -276,15 +277,15 @@ process-check:
 	$(MAKE) -C src/userland ARCH=i386 process-check
 	$(MAKE) -C src/userland ARCH=x86_64 process-check
 
-$(ISO32): user-programs $(SMOD_I386_FILES) $(KERNEL32_SKRN) tools/mkiso-i386.sh tools/stage-userland.sh | $(IMAGE_OUT_DIR)
+$(ISO32): user-programs $(SMOD_I386_FILES) $(KERNEL32_SKRN) tools/mkiso-i386.sh tools/mkiso-slb.sh tools/stage-userland.sh $(SLB_SOURCES) | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkiso-i386.sh
 	$(USERLAND_STAGE_ENV) SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkiso-i386.sh
 
-$(ISO64): user-programs $(SMOD_X64_FILES) $(KERNEL64_SKRN) tools/mkiso-x86_64.sh tools/stage-userland.sh | $(IMAGE_OUT_DIR)
+$(ISO64): user-programs $(SMOD_X64_FILES) $(KERNEL64_SKRN) tools/mkiso-x86_64.sh tools/mkiso-slb.sh tools/stage-userland.sh $(SLB_SOURCES) | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkiso-x86_64.sh
 	$(USERLAND_STAGE_ENV) SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkiso-x86_64.sh
 
-$(IMG32): user-programs $(SMOD_I386_FILES) $(KERNELFLP_SKRN) tools/mkimg-32.sh tools/stage-userland.sh src/boot/simple32/stage1.asm src/boot/simple32/stage2.asm src/boot/slb/ui/vga16.inc src/boot/slb/platform/x86/bios/floppy_config.inc rootfs/i386-floppy/boot/slb/slb.cfg | $(IMAGE_OUT_DIR)
+$(IMG32): user-programs $(SMOD_I386_FILES) $(KERNELFLP_SKRN) tools/mkimg-32.sh tools/stage-userland.sh src/boot/slb/platform/x86/bios/floppy/stage1.asm src/boot/slb/platform/x86/bios/floppy/stage2.asm $(SLB_SOURCES) rootfs/i386-floppy/boot/slb/slb.cfg | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkimg-32.sh
 	$(USERLAND_STAGE_ENV) SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkimg-32.sh
 

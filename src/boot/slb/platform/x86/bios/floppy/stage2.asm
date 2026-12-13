@@ -487,10 +487,10 @@ msg_not_found db 'SLB: configured SKRN not found', 0
 msg_badkernel db 'Invalid SKRN kernel', 0
 msg_badfs     db 'FAT12 expected', 0
 msg_disk      db 'Disk read failure', 0
-kernel_name   db 'KERNEL  SKR'
 boot_dir_name db 'BOOT       '
 
 %include "ui/vga16.inc"
+%include "core/config.inc"
 %include "platform/x86/bios/floppy_config.inc"
 
 align 2

@@ -45,7 +45,7 @@ fi
 mkdir -p "$STAGING_DIR" "$(dirname "$IMG")"
 rm -rf "$ROOTFS_BUILD_DIR"
 
-"$NASM_BIN" -f bin -I "$ROOT_DIR/src/boot/slb/" "$ROOT_DIR/src/boot/simple32/stage2.asm" -o "$STAGE2"
+"$NASM_BIN" -f bin -I "$ROOT_DIR/src/boot/slb/" "$ROOT_DIR/src/boot/slb/platform/x86/bios/floppy/stage2.asm" -o "$STAGE2"
 
 STAGE2_SIZE=$(stat -c '%s' "$STAGE2")
 STAGE2_SECTORS=$(( (STAGE2_SIZE + 511) / 512 ))
@@ -59,7 +59,7 @@ fi
   -DSTAGE2_LBA="$STAGE2_LBA" \
   -DSTAGE2_SECTORS="$STAGE2_SECTORS" \
   -DRESERVED_SECTORS="$RESERVED_SECTORS" \
-  "$ROOT_DIR/src/boot/simple32/stage1.asm" -o "$STAGE1"
+  "$ROOT_DIR/src/boot/slb/platform/x86/bios/floppy/stage1.asm" -o "$STAGE1"
 
 python3 "$ROOT_DIR/tools/mkskrn.py" check --profile i386-floppy "$KERNEL_SKRN"
 

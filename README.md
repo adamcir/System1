@@ -33,7 +33,7 @@ Kernel boot logs are displayed only on the local console (`tty1`); COM1 (`ttyS0`
 
 ## System Load&Boot (SLB)
 
-System Load&Boot is the planned portable native bootloader family for System/1 and other systems. The existing i386 FAT12 floppy loader is its first platform backend, with an AdavaLinux-inspired VGA interface with a white SL&B logo and `/boot/slb/slb.cfg` configuration. Current development targets are i386, x86_64 and i386-floppy; ISO builds still use GRUB. Other platforms and the native installer remain planned. See [System Load&Boot](docs/SLB.md).
+System Load&Boot is the native BIOS bootloader family for System/1 and other systems. The existing i386 FAT12 floppy loader is its first platform backend, with an AdavaLinux-inspired VGA interface with a white SL&B logo and `/boot/slb/slb.cfg` configuration. Current backends are i386 and x86_64 BIOS El Torito ISO plus i386 FAT12 floppy. Native ISO builds no longer require GRUB at runtime. The ISO backend retains the Multiboot2 handoff; other platforms and the native installer remain planned. Full boot verification is required. See [System Load&Boot](docs/SLB.md).
 
 ## Documentation
 

@@ -7,12 +7,13 @@ binary that runs on every CPU.
 
 ## Status
 
-- Initial backend: existing i386 BIOS FAT12 floppy stage1/stage2 under
-  src/boot/simple32, now branded System Load&Boot. Existing SKRN validation
-  and floppy handoff are unchanged.
-- i386 and x86_64 ISO still use GRUB and Multiboot2.
-- Floppy v0.1 has a VGA text-mode UI styled after the AdavaLinux installer, white ASCII SL&B and 5.25-inch disk artwork, and a real bounded configuration reader. 
-- Current implementation scope is i386, x86_64 and i386-floppy only. Other CPU/platform backends are future work. The ISO backends, native handoff and richer configuration described below are proposals.
+- i386 FAT12 floppy backend: src/boot/slb/platform/x86/bios/floppy.
+- i386 and x86_64 BIOS ISO backend: shared El Torito no-emulation loader,
+  src/boot/slb/platform/x86/bios/iso.asm, selected SKRN architecture at assembly.
+- Both use the same VGA frontend and bounded configuration parser.
+- Native ISO packaging uses xorriso and NASM, not GRUB. Multiboot2 remains
+  the kernel handoff for both ISO profiles. Runtime validation is required.
+- UEFI, hard disk installation, other platforms and SLBI are future work.
 
 ## Proposed architecture
 
@@ -22,7 +23,7 @@ read-only in the bootloader, with kernel-owned filesystem writes. Small
 targets can implement equivalent bounded logic in assembly instead of
 compiling the full C core.
 
-Proposed layout (not a rename in this initial change):
+Architecture roadmap (core/config.inc, ui/vga16.inc and x86/bios are implemented):
 
     src/boot/slb/
       core/                 load policy, bounds, format validation
@@ -57,7 +58,7 @@ payload format. On C64, do not confuse Commodore PRG with System SPRG.
 ## Boot protocol migration
 
 Initially, the BIOS floppy backend keeps the existing floppy boot
-information ABI. The first replacement for GRUB should emit the existing
+information ABI. The native ISO backend emits the existing
 Multiboot2 handoff, including the rootfs image and SMOD module descriptors,
 so that current SKRN images need no immediate kernel rewrite.
 
@@ -73,8 +74,7 @@ Keep Multiboot2 as a compatibility adapter until native boot is verified.
 ## Suggested development order
 
 1. Preserve and test the existing floppy backend.
-2. BIOS i386 and x86_64 CD boot (El Torito, ISO9660, native SKRN and
-   Multiboot2 handoff). Keep GRUB images as a recovery/reference path.
+2. Validate BIOS i386 and x86_64 CD boot (El Torito, ISO9660, native SKRN and Multiboot2 handoff).
 3. BIOS disk/USB, FAT volumes, partition handling, boot selection.
 4. x86_64 UEFI, FAT ESP, firmware memory map and ExitBootServices.
 5. C64/6510 minimal loader and test kernel using KERNAL file services.
@@ -87,19 +87,17 @@ secure boot or cryptographic verification until actually implemented.
 
 ## Configuration and graphical identity
 
-The floppy backend reads /boot/slb/slb.cfg, separate from kernel.cfg.
+Both backends read /boot/slb/slb.cfg, separate from kernel.cfg.
 It accepts one entry, uppercase FAT 8.3 kernel filename in /boot and a
 single-digit automatic boot delay in seconds (0-9, Enter boots early).
 Lines beginning with # are comments, no leading/trailing whitespace.
 If the file is absent, KERNEL.SKR and 3 seconds are defaults. Invalid
-configuration stops with an error. The initial implementation reads only
-the first directory sector at each level and a <=511-byte config file.
+configuration stops with an error. The floppy implementation reads only the first directory sector at each level. The ISO implementation traverses directory sectors. Both limit config to 511 bytes.
 
     kernel=KERNEL.SKR
     timeout=3
 
-The richer GRUB-like grammar below is proposed for the shared future
-ISO backend and subsequent floppy upgrades; it is not parsed yet:
+The richer GRUB-like grammar below is proposed for subsequent ISO and floppy upgrades; it is not parsed yet:
 
     timeout=3
     default=system1
@@ -135,3 +133,18 @@ boot media read-only, so a native sector-writing installer must wait
 for a controlled writable block API and safe unmount/sync semantics.
 Do not implement it by bypassing filesystem safety. Image creation on
 the build host remains the supported installation path.
+
+## BIOS ISO backend constraints
+
+The 16 KiB El Torito no-emulation image uses BIOS EDD (2048-byte CD
+sectors), reads the primary ISO9660 directory tree and loads the selected
+SKRN, present early SMODs, and rootfs.iso. The loader validates physical
+load bounds against BIOS E820 and the current 64 MiB kernel identity map;
+it enables A20, copies through a low-memory bounce buffer, zeroes the
+kernel BSS and builds the Multiboot2 module and memory-map tags. ISO9660
+level-1 names are used; multi-extent and interleaved files are rejected.
+The x86_64 kernel performs its own long-mode transition. This is a BIOS
+CD backend, not yet a UEFI or USB/HDD boot path. GRUB configuration
+sources and Multiboot2 header remain available as compatibility references.
+
+Build: make run-32, make run-64, make run-img-32.

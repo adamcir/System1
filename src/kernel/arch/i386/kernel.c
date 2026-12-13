@@ -49,7 +49,7 @@ void kmain_i386(uint32_t magic, uint32_t info) {
     input_init();
     irq_register_handler(1, input_irq_handler);
     interrupts_enable();
-    klog_info("boot", "System/1 boot via GRUB");
+    klog_info("boot", "System/1 boot via Multiboot2 (SLB compatible)");
     if (bootstrap_init(magic, info) != 0) {
         panic("Bootstrap failed");
     }

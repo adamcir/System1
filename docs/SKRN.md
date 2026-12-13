@@ -1,6 +1,6 @@
 # System Kernel (SKRN v1)
 
-All three profiles distribute /boot/kernel.skr (KERNEL.SKR on FAT12).
+All three SLB profiles distribute /boot/kernel.skr (KERNEL.SKR on FAT12).
 The file starts with SKRN, followed by a contiguous, fixed-address load image.
 The header is part of the loaded memory image. There are no ELF program or
 section headers, relocations or symbol tables in the distributed kernel.
@@ -34,8 +34,7 @@ This is a fixed-address boot format, not a relocatable image or secure boot.
 
 A Multiboot2 header immediately follows the SKRN header for ISO profiles.
 Its address and entry tags tell GRUB where to load the raw file, which range
-to zero, and where to enter; no ELF parser is needed. The existing Multiboot2
-boot information and module2 contract is unchanged. The System Load&Boot i386 floppy stage2 reads
+to zero, and where to enter; no ELF parser is needed. The native SLB ISO loader implements this same Multiboot2 handoff; GRUB remains format-compatible but is not used by default. The System Load&Boot i386 floppy stage2 reads
 the FAT12 file, bounds its cluster count, validates SKRN, and jumps to the
 declared entry. Its linked kernel must end at or below 0x60000.
 
@@ -48,7 +47,6 @@ Use make clean before migration to remove old artifacts (back up the floppy
 image first because make clean deletes it). Run make native-check and make all.
 The native check validates all three SKRN headers, checks the Multiboot2
 adapter with grub-file, validates SMOD and checks both SPRG architectures.
-Actual booting with GRUB and the floppy loader must be tested in QEMU and
-on target hardware.
+Actual booting with the SLB BIOS ISO and floppy backends must be tested in QEMU and on target hardware.
 
 The portable bootloader roadmap is documented in [System Load&Boot](SLB.md). SKRN v1 and the existing handoff ABIs remain unchanged during this initial migration.

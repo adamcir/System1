@@ -59,7 +59,7 @@ void kmain_floppy_i386(uint32_t magic, uint32_t boot_info_ptr) {
         }
     }
 
-    klog_info("boot", "System/1 boot via floppy loader");
+    klog_info("boot", "System/1 boot via SLB floppy loader");
     if (bootstrap_init(magic, boot_info_ptr) != 0) {
         panic("Bootstrap failed");
     }
