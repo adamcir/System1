@@ -10,8 +10,7 @@ ROOTFS_BUILD_DIR="$BUILD_DIR/staging/rootfs-img32"
 IMG="$ARTIFACT_DIR/images/system1-img-32.img"
 STAGE1="$STAGING_DIR/stage1.bin"
 STAGE2="$STAGING_DIR/stage2.bin"
-KERNEL_ELF="$ARTIFACT_DIR/i386-floppy/kernel.elf"
-KERNEL_RAW="$STAGING_DIR/kernel.bin"
+KERNEL_SKRN="$ARTIFACT_DIR/i386-floppy/kernel.skr"
 USERLAND_DIR="$ROOT_DIR/src/userland/build/i386"
 
 NASM_BIN="${NASM:-nasm}"
@@ -20,20 +19,14 @@ MCOPY_BIN="${MCOPY:-mcopy}"
 MMD_BIN="${MMD:-mmd}"
 MDIR_BIN="${MDIR:-mdir}"
 DD_BIN="${DD:-dd}"
-OBJCOPY_BIN="${OBJCOPY:-$(command -v i686-elf-objcopy 2>/dev/null || command -v i686-linux-gnu-objcopy 2>/dev/null || command -v objcopy 2>/dev/null)}"
 PERL_BIN="${PERL:-perl}"
 
 STAGE2_LBA=1
 RESERVED_SECTORS=80
 MAX_STAGE2_SECTORS=$(( RESERVED_SECTORS - 1 ))
 
-if [[ ! -f "$KERNEL_ELF" ]]; then
-  echo "Missing $KERNEL_ELF"
-  exit 1
-fi
-
-if [[ -z "$OBJCOPY_BIN" ]]; then
-  echo "Missing objcopy"
+if [[ ! -f "$KERNEL_SKRN" ]]; then
+  echo "Missing $KERNEL_SKRN"
   exit 1
 fi
 
@@ -66,7 +59,7 @@ fi
   -DRESERVED_SECTORS="$RESERVED_SECTORS" \
   "$ROOT_DIR/src/boot/simple32/stage1.asm" -o "$STAGE1"
 
-"$OBJCOPY_BIN" -O binary "$KERNEL_ELF" "$KERNEL_RAW"
+python3 "$ROOT_DIR/tools/mkskrn.py" check --profile i386-floppy "$KERNEL_SKRN"
 
 cp -a "$ROOTFS_SRC_DIR" "$ROOTFS_BUILD_DIR"
 # Preserve credentials and hostname on ordinary image rebuilds. A clean
@@ -86,7 +79,7 @@ for module in ${SMOD_MODULES:-com1 cmos}; do
 done
 cp "$USERLAND_DIR"/*.prg "$ROOTFS_BUILD_DIR/bin/"
 if [[ -d "$ROOTFS_BUILD_DIR/boot" ]]; then
-  cp "$KERNEL_RAW" "$ROOTFS_BUILD_DIR/boot/KERNEL.BIN"
+  cp "$KERNEL_SKRN" "$ROOTFS_BUILD_DIR/boot/KERNEL.SKR"
   cp "$STAGE1" "$ROOTFS_BUILD_DIR/boot/STAGE1.BIN"
   cp "$STAGE2" "$ROOTFS_BUILD_DIR/boot/STAGE2.BIN"
 fi
@@ -136,7 +129,7 @@ shopt -u nullglob dotglob
 # Build-time sanity checks for the persistent filesystem layout.
 "$MDIR_BIN" -i "$IMG" ::/boot >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/root >/dev/null
-"$MDIR_BIN" -i "$IMG" ::/boot/KERNEL.BIN >/dev/null
+"$MDIR_BIN" -i "$IMG" ::/boot/KERNEL.SKR >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/bin/msh.prg >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/bin/sh.prg >/dev/null
 "$MDIR_BIN" -i "$IMG" ::/bin/history.prg >/dev/null

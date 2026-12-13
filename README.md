@@ -13,6 +13,14 @@ System/1 supports i386 and native x86-64 Ring 3 userspace, including a compact i
 - MSh history, editing, path completion, globbing, conditional commands, stream redirection and `.msh` scripts; colored `ls`, symbolic links and recursive removal.
 - WORLD / WARE profile: explicit passwordless root-only configuration for a trusted host.
 
+## Native binary formats
+
+- **SKRN** (`kernel.skr`): System Kernel, native header and flat load image for all three profiles.
+- **SMOD** (`.mod`): System Module, native driver container.
+- **SPRG** (`.prg`): System Program, native userspace executable.
+
+GRUB loads SKRN through its embedded Multiboot2 address and entry tags; floppy stage2 validates the SKRN header directly. GNU toolchain ELF objects and temporary linker output are build internals only, not System/1 executable formats. See [SKRN](docs/SKRN.md).
+
 ## Documentation
 
 - [Architecture and boot](docs/architecture.md)
@@ -115,9 +123,9 @@ After a successful build, the main artifacts are written to `build/artifacts/`:
 - `build/artifacts/images/system1-iso-32.iso`
 - `build/artifacts/images/system1-iso-x86_64.iso`
 - `build/artifacts/images/system1-img-32.img`
-- `build/artifacts/i386/kernel.elf`
-- `build/artifacts/x86_64/kernel.elf`
-- `build/artifacts/i386-floppy/kernel.elf`
+- `build/artifacts/i386/kernel.skr`
+- `build/artifacts/x86_64/kernel.skr`
+- `build/artifacts/i386-floppy/kernel.skr`
 
 ## Run in QEMU
 
@@ -152,6 +160,7 @@ The floppy target uses a writable FAT12 root filesystem. The normal `make run-im
 The built-in Kernel Shell provides filesystem and diagnostic operations. Normal Logon exit or failure is supervised by PID 1 and does not automatically enter Kernel Shell; a damaged root filesystem may require offline repair.
 
 ```sh
+make native-check
 make smod-check
 make scheduler-check
 make password-check

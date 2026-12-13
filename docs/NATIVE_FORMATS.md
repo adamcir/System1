@@ -4,11 +4,11 @@ Status: **SMOD v1 executable modules and SPRG v1 programs are implemented**. The
 
 ## Native formats
 
-- **SKRN**: kernel image, `.bin` (planned custom header; current boot images remain ELF for compatibility).
+- **SKRN**: System Kernel, `kernel.skr` (implemented native flat image; see [SKRN](SKRN.md)).
 - **SMOD**: loadable kernel module, `.mod` (implemented self-contained executable format; general relocation support remains planned).
 - **SPRG**: userspace program, `.prg` (existing custom format, unchanged).
 
-ELF may be supported separately but is **not** the internal native binary format.
+System/1 does not load ELF executables. GCC/binutils may use ELF objects and temporary link output on the build host; distributed kernels, modules and programs use only native formats.
 
 ## Historical module boundary, phase 1
 

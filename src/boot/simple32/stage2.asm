@@ -161,6 +161,16 @@ kernel_found:
     mov ax, [si + 30]
     mov [kernel_size + 2], ax
 
+    ; Bound the FAT chain before any reads into the kernel region.
+    mov eax, [kernel_size]
+    cmp eax, 33
+    jb bad_kernel
+    cmp eax, 0x50000
+    ja bad_kernel
+    add eax, 511
+    shr eax, 9
+    mov [clusters_left], ax
+
     mov ax, KERNEL_LOAD_SEG
     mov [load_segment], ax
 
@@ -168,6 +178,13 @@ kernel_found:
     mov ax, [current_cluster]
     cmp ax, 0xFF8
     jae done_loading
+    cmp ax, 2
+    jb bad_kernel
+    cmp ax, 0xFF0
+    jae bad_kernel
+    cmp word [clusters_left], 0
+    je bad_kernel
+    dec word [clusters_left]
 
     ; lba = data_lba + cluster - 2
     sub ax, 2
@@ -190,6 +207,38 @@ kernel_found:
     jmp .load_clusters
 
 done_loading:
+    cmp word [clusters_left], 0
+    jne bad_kernel
+    ; SKRN v1 header occupies the first 32 loaded bytes.
+    mov ax, KERNEL_LOAD_SEG
+    mov es, ax
+    cmp dword [es:0], 0x4E524B53
+    jne bad_kernel
+    cmp word [es:4], 1
+    jne bad_kernel
+    cmp word [es:6], 1
+    jne bad_kernel
+    cmp dword [es:8], 32
+    jne bad_kernel
+    mov eax, [es:12]
+    cmp eax, [kernel_size]
+    jne bad_kernel
+    mov edx, [es:16]
+    cmp edx, eax
+    jb bad_kernel
+    cmp edx, 0x50000
+    ja bad_kernel
+    cmp dword [es:20], 0x10000
+    jne bad_kernel
+    cmp dword [es:28], 0
+    jne bad_kernel
+    add eax, 0x10000
+    mov edx, [es:24]
+    cmp edx, 0x10020
+    jb bad_kernel
+    cmp edx, eax
+    jae bad_kernel
+    mov [kernel_entry], edx
     call floppy_motor_off
     ; BIOS extended memory in KiB above 1 MiB.
     push ds
@@ -261,6 +310,11 @@ done_loading:
 
 kernel_not_found:
     mov si, msg_not_found
+    call print
+    jmp halt
+
+bad_kernel:
+    mov si, msg_badkernel
     call print
     jmp halt
 
@@ -381,7 +435,7 @@ protected_mode:
 
     mov eax, FLOPPY_MAGIC
     mov ebx, 0x00090000
-    jmp 0x00010000
+    jmp dword [kernel_entry]
 
 BITS 16
 print:
@@ -417,12 +471,15 @@ data_lba         dw 0
 current_cluster  dw 0
 load_segment     dw 0
 kernel_size      dd 0
+kernel_entry     dd 0
+clusters_left    dw 0
 extended_kib     dw 0
 
-msg_not_found db 'boot/kernel.bin not found', 0
+msg_not_found db 'boot/kernel.skr not found', 0
+msg_badkernel db 'Invalid SKRN kernel', 0
 msg_badfs     db 'FAT12 expected', 0
 msg_disk      db 'Disk read failure', 0
-kernel_name   db 'KERNEL  BIN'
+kernel_name   db 'KERNEL  SKR'
 boot_dir_name db 'BOOT       '
 
 align 2

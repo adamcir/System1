@@ -6,7 +6,7 @@ STAGE_DIR="$ROOT_DIR/build/staging/iso32"
 ROOTFS_SRC_DIR="$ROOT_DIR/rootfs/i386"
 ROOTFS_BUILD_DIR="$ROOT_DIR/build/staging/rootfs-iso32"
 ROOTFS_ISO_TMP="$ROOT_DIR/build/staging/rootfs-iso32.iso"
-KERNEL_ELF="$ROOT_DIR/build/artifacts/i386/kernel.elf"
+KERNEL_SKRN="$ROOT_DIR/build/artifacts/i386/kernel.skr"
 USERLAND_DIR="$ROOT_DIR/src/userland/build/i386"
 ROOTFS_ISO="$STAGE_DIR/boot/rootfs.iso"
 OUT_ISO="$ROOT_DIR/build/artifacts/images/system1-iso-32.iso"
@@ -39,7 +39,7 @@ for module in ${SMOD_MODULES:-com1 cmos}; do
   cp "$ROOT_DIR/build/artifacts/modules/i386/${module}.mod" "$ROOTFS_BUILD_DIR/boot/modules/"
 done
 cp "$USERLAND_DIR"/*.prg "$ROOTFS_BUILD_DIR/bin/"
-cp "$KERNEL_ELF" "$ROOTFS_BUILD_DIR/boot/kernel.elf"
+cp "$KERNEL_SKRN" "$ROOTFS_BUILD_DIR/boot/kernel.skr"
 xorriso -as mkisofs -R -J -o "$ROOTFS_ISO_TMP" "$ROOTFS_BUILD_DIR" >/dev/null 2>&1
 cp "$ROOTFS_ISO_TMP" "$ROOTFS_BUILD_DIR/boot/rootfs.iso"
 cp -a "$ROOTFS_BUILD_DIR"/. "$STAGE_DIR"/

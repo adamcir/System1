@@ -47,9 +47,9 @@ LDS32        := tools/linker/linker.i386.ld
 LDS64        := tools/linker/linker.x86_64.ld
 LDSFLP       := tools/linker/linker.floppy.i386.ld
 
-KERNEL32_ELF  := $(I386_OUT_DIR)/kernel.elf
-KERNEL64_ELF  := $(X64_OUT_DIR)/kernel.elf
-KERNELFLP_ELF := $(FLP_OUT_DIR)/kernel.elf
+KERNEL32_SKRN  := $(I386_OUT_DIR)/kernel.skr
+KERNEL64_SKRN  := $(X64_OUT_DIR)/kernel.skr
+KERNELFLP_SKRN := $(FLP_OUT_DIR)/kernel.skr
 
 SMOD_DRIVERS := com1 cmos picpit vga ps2 fdc
 SMOD_I386_FILES := $(addprefix $(BUILD_OUT)/modules/i386/,$(addsuffix .mod,$(SMOD_DRIVERS)))
@@ -106,23 +106,25 @@ $(BUILD_OBJ)/smod/x86_64/%.o: src/modules/pc/%.c include/smod.h | $(BUILD_OBJ)
 $(BUILD_OBJ)/smod/i386/fdc.o $(BUILD_OBJ)/smod/x86_64/fdc.o: src/kernel/drivers/pc/floppy_fdc.c
 $(BUILD_OBJ)/smod/i386/vga.o $(BUILD_OBJ)/smod/x86_64/vga.o: src/kernel/drivers/pc/vga_text.c src/kernel/drivers/pc/vga_text.h
 
-$(BUILD_OBJ)/smod/i386/%.elf: $(BUILD_OBJ)/smod/i386/%.o tools/linker/linker.smod.ld
-	$(I386_LD) -m elf_i386 -nostdlib -T tools/linker/linker.smod.ld -o $@ $<
-
-$(BUILD_OBJ)/smod/x86_64/%.elf: $(BUILD_OBJ)/smod/x86_64/%.o tools/linker/linker.smod.ld
-	$(X64_LD) -m elf_x86_64 -nostdlib -T tools/linker/linker.smod.ld -o $@ $<
-
-$(BUILD_OUT)/modules/i386/%.mod: $(BUILD_OBJ)/smod/i386/%.elf tools/mksmod.py
+# GNU tools use ELF objects internally. Linked images are temporary and
+# removed even on failure; only native SMOD containers are artifacts.
+$(BUILD_OUT)/modules/i386/%.mod: $(BUILD_OBJ)/smod/i386/%.o tools/linker/linker.smod.ld tools/mksmod.py
 	mkdir -p $(dir $@)
-	$(I386_OBJCOPY) -O binary $< $(BUILD_OBJ)/smod/i386/$*.bin
-	python3 tools/mksmod.py pack --arch i386 --elf $(BUILD_OBJ)/smod/i386/$*.elf $(BUILD_OBJ)/smod/i386/$*.bin $@
-	python3 tools/mksmod.py check --arch i386 $@
+	@set -e; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; \
+	$(I386_LD) -m elf_i386 -nostdlib -T tools/linker/linker.smod.ld -o "$tmp/link" $<; \
+	$(I386_OBJCOPY) -O binary "$tmp/link" "$tmp/image"; \
+	python3 tools/mksmod.py pack --arch i386 --elf "$tmp/link" "$tmp/image" "$tmp/module"; \
+	python3 tools/mksmod.py check --arch i386 "$tmp/module"; \
+	mv "$tmp/module" $@
 
-$(BUILD_OUT)/modules/x86_64/%.mod: $(BUILD_OBJ)/smod/x86_64/%.elf tools/mksmod.py
+$(BUILD_OUT)/modules/x86_64/%.mod: $(BUILD_OBJ)/smod/x86_64/%.o tools/linker/linker.smod.ld tools/mksmod.py
 	mkdir -p $(dir $@)
-	$(X64_OBJCOPY) -O binary $< $(BUILD_OBJ)/smod/x86_64/$*.bin
-	python3 tools/mksmod.py pack --arch x86_64 --elf $(BUILD_OBJ)/smod/x86_64/$*.elf $(BUILD_OBJ)/smod/x86_64/$*.bin $@
-	python3 tools/mksmod.py check --arch x86_64 $@
+	@set -e; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; \
+	$(X64_LD) -m elf_x86_64 -nostdlib -T tools/linker/linker.smod.ld -o "$tmp/link" $<; \
+	$(X64_OBJCOPY) -O binary "$tmp/link" "$tmp/image"; \
+	python3 tools/mksmod.py pack --arch x86_64 --elf "$tmp/link" "$tmp/image" "$tmp/module"; \
+	python3 tools/mksmod.py check --arch x86_64 "$tmp/module"; \
+	mv "$tmp/module" $@
 
 smod-32: $(SMOD_I386_FILES)
 smod-64: $(SMOD_X64_FILES)
@@ -219,31 +221,43 @@ $(BUILD_OBJ)/kernel_i386_floppy.o: $(KDIR_FLP)/kernel.c | $(BUILD_OBJ)
 $(BUILD_OBJ)/usermode_floppy_i386.o: $(USERMODEFLP_SRC) | $(BUILD_OBJ)
 	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -mno-sse -mno-mmx -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
-$(KERNEL32_ELF): $(LDS32) $(BUILD_OBJ)/mb2_32.o $(BUILD_OBJ)/entry_i386.o $(BUILD_OBJ)/isr_i386.o $(BUILD_OBJ)/usermode_i386.o $(BUILD_OBJ)/kernel_i386.o $(I386_MODULE_OBJS) | $(I386_OUT_DIR)
-	$(I386_LD) -m elf_i386 -T $(LDS32) -o $@ \
-		$(BUILD_OBJ)/mb2_32.o $(BUILD_OBJ)/entry_i386.o $(BUILD_OBJ)/isr_i386.o $(BUILD_OBJ)/usermode_i386.o $(BUILD_OBJ)/kernel_i386.o $(I386_MODULE_OBJS)
+$(KERNEL32_SKRN): $(LDS32) tools/linker/skrn-header.ld tools/mkskrn.py $(BUILD_OBJ)/mb2_32.o $(BUILD_OBJ)/entry_i386.o $(BUILD_OBJ)/isr_i386.o $(BUILD_OBJ)/usermode_i386.o $(BUILD_OBJ)/kernel_i386.o $(I386_MODULE_OBJS) | $(I386_OUT_DIR)
+	@set -e; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; \
+	$(I386_LD) -m elf_i386 -T $(LDS32) -o "$tmp/link" \
+		$(BUILD_OBJ)/mb2_32.o $(BUILD_OBJ)/entry_i386.o $(BUILD_OBJ)/isr_i386.o $(BUILD_OBJ)/usermode_i386.o $(BUILD_OBJ)/kernel_i386.o $(I386_MODULE_OBJS); \
+	$(I386_OBJCOPY) -O binary "$$tmp/link" "$$tmp/kernel"; \
+	python3 tools/mkskrn.py check --profile i386 "$$tmp/kernel"; \
+	mv "$$tmp/kernel" $@
 
-$(KERNEL64_ELF): $(LDS64) $(BUILD_OBJ)/mb2_64.o $(BUILD_OBJ)/entry_x64.o $(BUILD_OBJ)/isr_x64.o $(BUILD_OBJ)/usermode_x64.o $(BUILD_OBJ)/kernel_x64.o $(X64_MODULE_OBJS) | $(X64_OUT_DIR)
-	$(X64_LD) -m elf_x86_64 -T $(LDS64) -o $@ \
-		$(BUILD_OBJ)/mb2_64.o $(BUILD_OBJ)/entry_x64.o $(BUILD_OBJ)/isr_x64.o $(BUILD_OBJ)/usermode_x64.o $(BUILD_OBJ)/kernel_x64.o $(X64_MODULE_OBJS)
+$(KERNEL64_SKRN): $(LDS64) tools/linker/skrn-header.ld tools/mkskrn.py $(BUILD_OBJ)/mb2_64.o $(BUILD_OBJ)/entry_x64.o $(BUILD_OBJ)/isr_x64.o $(BUILD_OBJ)/usermode_x64.o $(BUILD_OBJ)/kernel_x64.o $(X64_MODULE_OBJS) | $(X64_OUT_DIR)
+	@set -e; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; \
+	$(X64_LD) -m elf_x86_64 -T $(LDS64) -o "$tmp/link" \
+		$(BUILD_OBJ)/mb2_64.o $(BUILD_OBJ)/entry_x64.o $(BUILD_OBJ)/isr_x64.o $(BUILD_OBJ)/usermode_x64.o $(BUILD_OBJ)/kernel_x64.o $(X64_MODULE_OBJS); \
+	$(X64_OBJCOPY) -O binary "$$tmp/link" "$$tmp/kernel"; \
+	python3 tools/mkskrn.py check --profile x86_64 "$$tmp/kernel"; \
+	mv "$$tmp/kernel" $@
 
-$(KERNELFLP_ELF): $(LDSFLP) $(BUILD_OBJ)/entry_floppy_i386.o $(BUILD_OBJ)/isr_floppy_i386.o $(BUILD_OBJ)/usermode_floppy_i386.o $(BUILD_OBJ)/kernel_i386_floppy.o $(BUILD_OBJ)/floppy_early_smod.o $(FLP_MODULE_OBJS) | $(FLP_OUT_DIR)
-	$(I386_LD) -m elf_i386 --gc-sections -T $(LDSFLP) -o $@ \
-		$(BUILD_OBJ)/entry_floppy_i386.o $(BUILD_OBJ)/isr_floppy_i386.o $(BUILD_OBJ)/usermode_floppy_i386.o $(BUILD_OBJ)/kernel_i386_floppy.o $(BUILD_OBJ)/floppy_early_smod.o $(FLP_MODULE_OBJS)
+$(KERNELFLP_SKRN): $(LDSFLP) tools/linker/skrn-header.ld tools/mkskrn.py $(BUILD_OBJ)/entry_floppy_i386.o $(BUILD_OBJ)/isr_floppy_i386.o $(BUILD_OBJ)/usermode_floppy_i386.o $(BUILD_OBJ)/kernel_i386_floppy.o $(BUILD_OBJ)/floppy_early_smod.o $(FLP_MODULE_OBJS) | $(FLP_OUT_DIR)
+	@set -e; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; \
+	$(I386_LD) -m elf_i386 --gc-sections -T $(LDSFLP) -o "$tmp/link" \
+		$(BUILD_OBJ)/entry_floppy_i386.o $(BUILD_OBJ)/isr_floppy_i386.o $(BUILD_OBJ)/usermode_floppy_i386.o $(BUILD_OBJ)/kernel_i386_floppy.o $(BUILD_OBJ)/floppy_early_smod.o $(FLP_MODULE_OBJS); \
+	$(I386_OBJCOPY) -O binary "$$tmp/link" "$$tmp/kernel"; \
+	python3 tools/mkskrn.py check --profile i386-floppy "$$tmp/kernel"; \
+	mv "$$tmp/kernel" $@
 
 user-programs:
 	$(MAKE) -C src/userland ARCH=i386 all
 	$(MAKE) -C src/userland ARCH=x86_64 all
 
-$(ISO32): user-programs $(SMOD_I386_FILES) $(KERNEL32_ELF) tools/mkiso-i386.sh | $(IMAGE_OUT_DIR)
+$(ISO32): user-programs $(SMOD_I386_FILES) $(KERNEL32_SKRN) tools/mkiso-i386.sh | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkiso-i386.sh
 	SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkiso-i386.sh
 
-$(ISO64): user-programs $(SMOD_X64_FILES) $(KERNEL64_ELF) tools/mkiso-x86_64.sh | $(IMAGE_OUT_DIR)
+$(ISO64): user-programs $(SMOD_X64_FILES) $(KERNEL64_SKRN) tools/mkiso-x86_64.sh | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkiso-x86_64.sh
 	SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkiso-x86_64.sh
 
-$(IMG32): user-programs $(SMOD_I386_FILES) $(KERNELFLP_ELF) tools/mkimg-32.sh src/boot/simple32/stage1.asm src/boot/simple32/stage2.asm | $(IMAGE_OUT_DIR)
+$(IMG32): user-programs $(SMOD_I386_FILES) $(KERNELFLP_SKRN) tools/mkimg-32.sh src/boot/simple32/stage1.asm src/boot/simple32/stage2.asm | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkimg-32.sh
 	SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkimg-32.sh
 
@@ -253,7 +267,7 @@ iso-64: $(ISO64)
 
 iso-x86_64: $(ISO64)
 
-floppy-kernel32: $(KERNELFLP_ELF)
+floppy-kernel32: $(KERNELFLP_SKRN)
 
 img-32: $(IMG32)
 
@@ -285,3 +299,16 @@ password-check:
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Iinclude -Isrc/kernel/core/process tools/tests/password_test.c src/kernel/core/process/password_core.c -o build/password_test
 	./build/password_test
+
+.PHONY: skrn-check native-check
+skrn-check: $(KERNEL32_SKRN) $(KERNEL64_SKRN) $(KERNELFLP_SKRN)
+	python3 -m unittest discover -s tools/tests -p 'test_skrn.py'
+	python3 tools/mkskrn.py check --profile i386 $(KERNEL32_SKRN)
+	python3 tools/mkskrn.py check --profile x86_64 $(KERNEL64_SKRN)
+	python3 tools/mkskrn.py check --profile i386-floppy $(KERNELFLP_SKRN)
+	grub-file --is-x86-multiboot2 $(KERNEL32_SKRN)
+	grub-file --is-x86-multiboot2 $(KERNEL64_SKRN)
+
+native-check: skrn-check smod-check user-programs
+	$(MAKE) -C src/userland ARCH=i386 check
+	$(MAKE) -C src/userland ARCH=x86_64 check
