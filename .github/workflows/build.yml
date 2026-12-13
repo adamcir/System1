@@ -54,7 +54,7 @@ jobs:
             grep -F "${module}.mod" "$LOG" || { cat "$LOG"; exit 1; }
           done
           grep -F "Physical filesystem mounted as root" "$LOG" || { cat "$LOG"; exit 1; }
-          grep -F "System/1 Logon supervisor started" "$LOG" || { cat "$LOG"; exit 1; }
+          grep -F "System Init started (PID 1)" "$LOG" || { cat "$LOG"; exit 1; }
           grep -F "/dev and /proc live" "$LOG" || { cat "$LOG"; exit 1; }
 
       - name: Ensure removing vga.mod disables video driver
@@ -78,7 +78,7 @@ jobs:
             exit 1
           fi
           grep -F "Physical filesystem mounted as root" "$LOG" || { cat "$LOG"; exit 1; }
-          grep -F "System/1 Logon supervisor started" "$LOG" || { cat "$LOG"; exit 1; }
+          grep -F "System Init started (PID 1)" "$LOG" || { cat "$LOG"; exit 1; }
           grep -F "/dev and /proc live" "$LOG" || { cat "$LOG"; exit 1; }
 
       - name: Boot i386 and x86_64 GRUB with native SMOD drivers
@@ -111,7 +111,7 @@ jobs:
               grep -F "smod: ${module}.mod" "$LOG" || { cat "$LOG"; tail -n 65 "$LOG.cpu" 2>/dev/null || true; exit 1; }
             done
             grep -F "Physical filesystem mounted as root" "$LOG" || { cat "$LOG"; exit 1; }
-            grep -F "System/1 Logon supervisor started" "$LOG" || { cat "$LOG"; exit 1; }
+            grep -F "System Init started (PID 1)" "$LOG" || { cat "$LOG"; exit 1; }
             if grep -F "Userspace shell unavailable" "$LOG" ||
                grep -F "Userspace shell exited" "$LOG"; then
               cat "$LOG"

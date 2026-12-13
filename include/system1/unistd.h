@@ -28,7 +28,11 @@
 #define SYS_SYMLINK 83u
 #define SYS_READLINK 85u
 #define SYS_GETDENTS 141u
+#define SYS_FORK   57u
 #define SYS_EXECVE 59u
+#define SYS_WAITPID 61u
+#define SYS_RUN_WAIT 206u
+#define SYS_INIT_SESSION 207u
 #define SYS_EXIT   60u
 
 #define STDIN_FILENO  0
@@ -69,6 +73,11 @@ int unlink(const char* path);
 int rmdir(const char* path);
 int symlink(const char* target, const char* linkpath);
 int readlink(const char* path, char* buf, unsigned size);
+int fork(void);
+int waitpid(int pid, int* status, unsigned options);
+int wait(int* status);
+int system1_run(const char* path, char* const argv[], char* const envp[]);
+int init_session(const char* path, char* const argv[], char* const envp[], const char* tty);
 int execve(const char* path, char* const argv[], char* const envp[]);
 void _exit(int status) __attribute__((noreturn));
 char* getcwd(char* buf, unsigned size);

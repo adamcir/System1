@@ -613,7 +613,7 @@ static int private_system(const char* path) {
            fs_streq_local(path,"/etc/authmode");
 }
 static int protected_write(const char* path) {
-    return fs_path_under(path,"/etc")||fs_path_under(path,"/bin")||
+    return fs_path_under(path,"/etc")||fs_path_under(path,"/bin")||fs_path_under(path,"/sbin")||
            fs_path_under(path,"/boot")||fs_path_under(path,"/proc")||
            fs_path_under(path,"/dev")||fs_streq_local(path,"/")||fs_streq_local(path,"/home");
 }

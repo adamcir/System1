@@ -39,6 +39,8 @@ for module in ${SMOD_MODULES:-com1 cmos}; do
   cp "$ROOT_DIR/build/artifacts/modules/i386/${module}.mod" "$ROOTFS_BUILD_DIR/boot/modules/"
 done
 cp "$USERLAND_DIR"/*.prg "$ROOTFS_BUILD_DIR/bin/"
+mkdir -p "$ROOTFS_BUILD_DIR/sbin"
+mv "$ROOTFS_BUILD_DIR/bin/init.prg" "$ROOTFS_BUILD_DIR/sbin/init.prg"
 cp "$KERNEL_SKRN" "$ROOTFS_BUILD_DIR/boot/kernel.skr"
 xorriso -as mkisofs -R -J -o "$ROOTFS_ISO_TMP" "$ROOTFS_BUILD_DIR" >/dev/null 2>&1
 cp "$ROOTFS_ISO_TMP" "$ROOTFS_BUILD_DIR/boot/rootfs.iso"

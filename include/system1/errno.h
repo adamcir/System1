@@ -1,6 +1,8 @@
 #ifndef SYSTEM1_USER_ERRNO_H
 #define SYSTEM1_USER_ERRNO_H
 
+#define ECHILD 10
+#define EAGAIN 11
 #define EPERM   1
 #define ENOENT  2
 #define ESRCH   3

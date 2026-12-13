@@ -71,7 +71,7 @@ void syscall_core_init(void) {
 }
 
 int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
-    (void)a3;
+
     if (!user_args_valid(nr, a0, a1, a2)) return -POSIX_EINVAL;
     if(nr==SYS_ADMDO_ALLOWED)return group_core_admdo_allowed();
     if(nr==SYS_GROUP_LIST){
@@ -292,8 +292,22 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
                               (system1_dirent_t*)(uintptr_t)a1, a2);
     }
 
-    if (nr == SYS_EXECVE) {
+    if (nr == SYS_FORK) return usermode_fork();
+    if (nr == SYS_WAITPID) {
+        if (a1 && !user_span(a1, sizeof(int))) return -POSIX_EINVAL;
+        return usermode_waitpid((int)a0, (int*)(uintptr_t)a1, a2);
+    }
+    if (nr == SYS_INIT_SESSION) {
+        if (!user_path(a3)) return -POSIX_EINVAL;
+        return usermode_spawn_session((const char*)(uintptr_t)a0,
+            (char* const*)(uintptr_t)a1, (char* const*)(uintptr_t)a2,
+            (const char*)(uintptr_t)a3);
+    }
+    if (nr == SYS_RUN_WAIT) {
         return posix_execve((const char*)(uintptr_t)a0, (char* const*)(uintptr_t)a1, (char* const*)(uintptr_t)a2);
+    }
+    if (nr == SYS_EXECVE) {
+        return usermode_replace((const char*)(uintptr_t)a0, (char* const*)(uintptr_t)a1, (char* const*)(uintptr_t)a2);
     }
 
     if (nr == SYS_EXIT) {

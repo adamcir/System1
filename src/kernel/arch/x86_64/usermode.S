@@ -32,6 +32,8 @@ syscall_entry:
     cli
     cltq
     movq %rax, 112(%rsp)
+.global usermode_fork_return
+usermode_fork_return:
     popq %r15
     popq %r14
     popq %r13

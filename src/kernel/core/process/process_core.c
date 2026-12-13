@@ -53,14 +53,14 @@ void process_core_init(void) {
     }
 
     initial = &g_processes[0];
-    initial->pid = g_next_pid++;
+    initial->pid = 0u;
     initial->ppid = 0u;
     initial->priority = 0u;
     initial->uid = 0u;
     initial->state = PROCESS_STATE_RUNNING;
     process_copy_string(initial->cwd, FS_PATH_CAP, "/");
     fd_core_table_init(&initial->fd_table);
-    process_copy_string(initial->name, PROCESS_NAME_CAP, "kernel-shell");
+    process_copy_string(initial->name, PROCESS_NAME_CAP, "kernel-idle");
 
     g_current_process = initial;
 }
@@ -124,7 +124,7 @@ process_t* process_core_spawn_exec(const char* path, uint32_t arch, uint32_t ent
         child->pid = g_next_pid++;
         child->ppid = (parent != 0) ? parent->pid : 0u;
         child->state = PROCESS_STATE_RUNNING;
-        child->priority = parent && parent->pid != 1u ? parent->priority : SYSTEM1_TASK_PRIORITY_DEFAULT;
+        child->priority = parent && parent->pid != 0u ? parent->priority : SYSTEM1_TASK_PRIORITY_DEFAULT;
         child->user_sp = user_sp;
         if (parent) { child->uid = parent->uid; child->session = parent->session; }
         if (parent != 0) {

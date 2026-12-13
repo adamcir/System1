@@ -37,7 +37,7 @@ COMMON_OBJS := \
 
 .PHONY: all check clean
 
-all: $(MSH_PRG) $(COMMAND_PRGS)
+all: $(MSH_PRG) $(COMMAND_PRGS) $(BUILD_DIR)/init.prg
 
 $(BUILD_DIR):
 	mkdir -p $@
@@ -69,6 +69,9 @@ $(SMU_SYSTEM_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/system/%.c $(SMU_DIR)/system/ta
 $(SMU_EDITOR_OBJS): $(BUILD_DIR)/%.o: $(SMU_DIR)/editor/%.c | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
+$(BUILD_DIR)/init.o: sinit/init.c | $(BUILD_DIR)
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
+
 $(BUILD_DIR)/redir.o: $(SMU_DIR)/shell/redir.c $(SMU_DIR)/shell/redir.h | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
@@ -79,7 +82,7 @@ $(BUILD_DIR)/%.prg: linker.command.$(ARCH).ld $(BUILD_DIR)/%.o $(COMMON_OBJS)
 	$(I386_LD) -m $(LD_ARCH) -T linker.command.$(ARCH).ld --oformat=binary -o $@ $(BUILD_DIR)/$*.o $(COMMON_OBJS)
 
 check: all
-	@for f in $(MSH_PRG) $(COMMAND_PRGS); do \
+	@for f in $(MSH_PRG) $(COMMAND_PRGS) $(BUILD_DIR)/init.prg; do \
 		test "$$(od -An -tx1 -N4 $$f | tr -d ' \n')" = "53505247" || exit 1; \
 		size="$$(stat -c '%s' $$f)"; \
 		test "$$size" -le 65536 || { echo "$$f exceeds SPRG 64 KiB file limit ($$size bytes)"; exit 1; }; \

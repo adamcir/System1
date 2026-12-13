@@ -6,7 +6,7 @@ System/1 supports i386 and native x86-64 Ring 3 userspace, including a compact i
 
 ## Current features
 
-- Single-CPU preemptive weighted scheduler, independent task memory backing, synchronous `execve` and asynchronous `spawn`; `ps`, `top`, `renice`, `kill`, `killall`.
+- Single-CPU preemptive weighted scheduler, independent task memory backing, replacement `execve` and asynchronous `spawn`; `ps`, `top`, `renice`, `kill`, `killall`.
 - Early and filesystem-stage SMOD loading: COM1, CMOS RTC, PIC/PIT, VGA, PS/2 and floppy controller; live VFS device and process files under `/dev` and `/proc`.
 - Independent VGA and COM1 login sessions supervised by PID 1; automatic Logon restart, per-session identity and working directory.
 - Root and guest accounts, optional passwords, PBKDF2-HMAC-SHA-256 authentication, groups and owner/group/other file permissions; `admdo` requires admdoers membership and the root password for non-root callers.
@@ -21,6 +21,10 @@ System/1 supports i386 and native x86-64 Ring 3 userspace, including a compact i
 
 GRUB loads SKRN through its embedded Multiboot2 address and entry tags; floppy stage2 validates the SKRN header directly. GNU toolchain ELF objects and temporary linker output are build internals only, not System/1 executable formats. See [SKRN](docs/SKRN.md).
 
+## System Init
+
+SInit (`/sbin/init.prg`) is the userspace PID 1. Its exit or crash triggers kernel panic. `/etc/inittab` configures supervised login terminals; `fork`, replacement `execve`, `wait` and `waitpid` are available in the native API. See [SInit](docs/SINIT.md) for limitations.
+
 ## Documentation
 
 - [Architecture and boot](docs/architecture.md)
@@ -32,7 +36,7 @@ GRUB loads SKRN through its embedded Multiboot2 address and entry tags; floppy s
 
 ## Current limitations
 
-SPRG uses bounded low-address program slots, not a general demand-paged virtual address space. The scheduler is single-CPU; general POSIX signals, fork/waitpid and pipelines are not supported. ISO account changes are volatile. FAT12 permissions are path-based with bounded metadata; access control is not a hardened sandbox. Passwordless default accounts are for trusted development. General HDD/SSD installation, networking and broad PC hardware support are not claimed here.
+SPRG uses bounded low-address program slots, not a general demand-paged virtual address space. The scheduler is single-CPU; general POSIX signals and pipelines are not supported. ISO account changes are volatile. FAT12 permissions are path-based with bounded metadata; access control is not a hardened sandbox. Passwordless default accounts are for trusted development. General HDD/SSD installation, networking and broad PC hardware support are not claimed here.
 
 ## Requirements on x86_64 Hosts
 
@@ -141,7 +145,7 @@ make run-32
 make run-64
 ```
 
-The x86-64 target builds native 64-bit SMU and runs SPRG v1 programs in long-mode ring 3. Synchronous exec and asynchronous task spawning coexist; low-address program slots remain.
+The x86-64 target builds native 64-bit SMU and runs SPRG v1 programs in long-mode ring 3. Replacement exec and asynchronous task spawning coexist; low-address program slots remain.
 
 ### i386 Floppy
 

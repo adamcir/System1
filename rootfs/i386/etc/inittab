@@ -1,0 +1,3 @@
+# Terminal and respawn program (one per line)
+/dev/tty1 /bin/syslogon.prg
+/dev/ttyS0 /bin/syslogon.prg

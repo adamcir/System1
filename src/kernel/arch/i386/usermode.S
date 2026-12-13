@@ -42,6 +42,8 @@ syscall_entry:
 
     cli
     movl %eax, 28(%esp)
+.global usermode_fork_return
+usermode_fork_return:
     popa
     pop %gs
     pop %fs

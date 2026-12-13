@@ -170,6 +170,11 @@ $(BUILD_OBJ)/i386-floppy/%.o: %.c | $(BUILD_OBJ)
 	mkdir -p $(dir $@)
 	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -mno-sse -mno-mmx -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
+# The two architecture implementations share the process lifecycle.
+$(BUILD_OBJ)/i386/src/kernel/arch/i386/modules/usermode/usermode.o \
+$(BUILD_OBJ)/i386-floppy/src/kernel/arch/i386/modules/usermode/usermode.o \
+$(BUILD_OBJ)/x86_64/src/kernel/arch/x86_64/modules/usermode/usermode.o: src/kernel/core/usermode/usermode_lifecycle.inc
+
 modules-32: $(I386_MODULE_OBJS)
 
 modules-64: $(X64_MODULE_OBJS)

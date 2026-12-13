@@ -50,6 +50,7 @@ typedef struct {
     uintptr_t rsp, backing, stack;
     uint64_t wake;
     uint32_t wait_pid;
+    int wait_status;
     int32_t credit;
     uint8_t detached;
     uint8_t fx[512] __attribute__((aligned(16)));
@@ -255,14 +256,16 @@ static void reap_task(task_t* t) {
     zero_bytes(t, sizeof(*t));
 }
 
-static void finish_task(task_t* t, int status) {
+static void finish_task(task_t* t, int status, int signal) {
+    if (t->proc->pid == 1u) panic("System Init (PID 1) terminated");
+    t->wait_status = signal ? signal : ((status & 255) << 8);
     uint32_t i;
     task_t* parent = find_task(t->proc->ppid);
     t->proc->exit_status = status;
     t->proc->state = PROCESS_STATE_ZOMBIE;
     t->wake = 0u;
     t->wait_pid = 0u;
-    if (parent && parent->wait_pid == t->proc->pid)
+    if (parent && (parent->wait_pid == t->proc->pid || parent->wait_pid == 0xffffffffu))
         parent->proc->state = PROCESS_STATE_RUNNABLE;
     /* On logout or logon failure no process may retain this session's TTY. */
     if (t->proc->logon && t->proc->session == t->proc->pid) {
@@ -271,6 +274,7 @@ static void finish_task(task_t* t, int status) {
             if (member == t || !member->proc || member->proc->session != t->proc->session) continue;
             member->proc->state = PROCESS_STATE_ZOMBIE;
             member->proc->exit_status = 137;
+            member->wait_status = 9;
             member->proc->ppid = 1u;
             member->wait_pid = 0u;
             member->wake = 0u;
@@ -280,9 +284,10 @@ static void finish_task(task_t* t, int status) {
     for (i = 1u; i < PROCESS_MAX; ++i) {
         if (tasks[i].proc && tasks[i].proc->ppid == t->proc->pid) {
             tasks[i].proc->ppid = 1u;
-            tasks[i].detached = 1u;
+            /* Waitable orphans are adopted by SInit. */
         }
     }
+    { task_t* init = find_task(1u); if (init && init->wait_pid == 0xffffffffu) init->proc->state = PROCESS_STATE_RUNNABLE; }
 }
 
 /* Weighted round robin: accrue weight for each runnable task, select the
@@ -369,7 +374,7 @@ static int copy_arg(char* dst, const char* src, uint32_t cap, int user) {
 /* Copy all user pointers before changing the mapping. The old process's
  * kernel stack stays identity-mapped while its user window is replaced. */
 static int task_launch(const char* path, char* const argv[], char* const envp[],
-                       const char* tty, uint8_t detached, uint8_t elevated, task_t** out) {
+                       const char* tty, uint8_t detached, uint8_t elevated, task_t** out, int replace, int session) {
     char path_copy[FS_PATH_CAP];
     char args[USERMODE_ARG_MAX][USERMODE_STRING_MAX];
     char env[USERMODE_ENV_MAX][USERMODE_STRING_MAX];
@@ -380,8 +385,9 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     process_t* parent = process_core_current();
     process_t* child;
     task_t* t = 0;
+    task_t replacement;
     uint64_t flags;
-    int rc, user = parent->pid != 1u;
+    int rc, user = parent->pid != 0u;
     if ((rc = copy_arg(path_copy, path, sizeof(path_copy), user)) < 0) return rc;
     if (elevated) {
         /* Only canonical commands from the system-owned /bin directory.
@@ -424,6 +430,7 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
             tasks[i].proc->state == PROCESS_STATE_ZOMBIE) reap_task(&tasks[i]);
         if (!tasks[i].proc && !t) t = &tasks[i];
     }
+    if (replace) { zero_bytes(&replacement, sizeof(replacement)); t = &replacement; }
     if (!t) { rc = -POSIX_ENOSPC; goto done; }
     rc = sprg_validate_file(path_copy, SPRG_ARCH_X86_64, &image);
     if (rc != SPRG_OK) { rc = sprg_error_to_posix(rc); goto done; }
@@ -435,10 +442,10 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
         smin = USERMODE_I386_SHELL_STACK_MIN; stop = USERMODE_I386_SHELL_STACK_TOP;
     } else { rc = -POSIX_ENOEXEC; goto done; }
     t->backing = (uintptr_t)mm_core_alloc_pages(TASK_USER_SIZE / 4096u);
-    t->stack = (uintptr_t)mm_core_alloc_pages(USERMODE_KERNEL_STACK_SIZE / 4096u);
-    if (!t->backing || !t->stack) { rc = -POSIX_ENOSPC; goto done; }
+    if (!replace) t->stack = (uintptr_t)mm_core_alloc_pages(USERMODE_KERNEL_STACK_SIZE / 4096u);
+    if (!t->backing || (!replace && !t->stack)) { rc = -POSIX_ENOSPC; goto done; }
     zero_bytes((void*)t->backing, TASK_USER_SIZE);
-    zero_bytes((void*)t->stack, USERMODE_KERNEL_STACK_SIZE);
+    if (!replace) zero_bytes((void*)t->stack, USERMODE_KERNEL_STACK_SIZE);
     paging_task_map(task_memory(t));
     /* Kernel loading uses a read-only ISO or RAMFS on x86-64; no yields
        are allowed while the parent process's user mapping is replaced. */
@@ -447,6 +454,19 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     else rc = build_initial_stack(smin, stop, path_copy, av, ev, &sp);
     paging_task_map(task_memory(running));
     if (rc < 0) goto done;
+    if (replace) {
+        uintptr_t old = running->backing;
+        running->backing = t->backing;
+        parent->address_space = t->backing;
+        parent->user_sp = sp;
+        process_core_record_exec_image(parent, path_copy, image.arch, image.entry,
+                                       image.segment_count, image.file_size);
+        paging_task_map(task_memory(running));
+        mm_core_free_pages((void*)old, TASK_USER_SIZE / 4096u);
+        copy_bytes(running->fx, g_initial_fx, sizeof(running->fx));
+        __asm__ volatile ("fxrstor64 (%0)" : : "r"(running->fx) : "memory");
+        usermode_x64_enter(parent->entry_ip, parent->user_sp);
+    }
     child = process_core_spawn_exec(path_copy, image.arch, image.entry,
                                     image.segment_count, image.file_size, sp);
     if (!child) { rc = -POSIX_ENOSPC; goto done; }
@@ -465,16 +485,11 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
         }
         if (fd >= 3) (void)posix_close(fd);
     }
-    /* Only the kernel supervisor may create a pre-login session leader. */
-    if (parent->pid == 1u && detached) {
-        const char* a = path_copy;
-        const char* b = "/bin/syslogon.prg";
-        while (*a && *a == *b) { ++a; ++b; }
-        if (*a == *b) {
-            child->uid = SYSTEM1_UID_NONE;
-            child->session = child->pid;
-            child->logon = 1u;
-        }
+    /* Only the dedicated PID 1 service syscall can create a login leader. */
+    if (session) {
+        child->uid = SYSTEM1_UID_NONE;
+        child->session = child->pid;
+        child->logon = 1u;
     }
     /* Never elevate the calling process. Only this authenticated child
        and its descendants inherit root; the session ID is unchanged. */
@@ -496,8 +511,8 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     rc = (int)child->pid;
 done:
     if (rc < 0 && t && !t->proc) {
-        mm_core_free_pages((void*)t->backing, TASK_USER_SIZE / 4096u);
-        mm_core_free_pages((void*)t->stack, USERMODE_KERNEL_STACK_SIZE / 4096u);
+        if (t->backing) mm_core_free_pages((void*)t->backing, TASK_USER_SIZE / 4096u);
+        if (t->stack) mm_core_free_pages((void*)t->stack, USERMODE_KERNEL_STACK_SIZE / 4096u);
         zero_bytes(t, sizeof(*t));
     }
     irq_restore(flags);
@@ -505,12 +520,12 @@ done:
 }
 
 int usermode_spawn(const char* path, char* const argv[], char* const envp[], const char* tty) {
-    return task_launch(path, argv, envp, tty, 1u, 0u, 0);
+    return task_launch(path, argv, envp, tty, 1u, 0u, 0, 0, 0);
 }
 
 static int usermode_exec_wait(const char* path, char* const argv[], char* const envp[], uint8_t elevated) {
     task_t* child;
-    int rc = task_launch(path, argv, envp, 0, 0u, elevated, &child);
+    int rc = task_launch(path, argv, envp, 0, 0u, elevated, &child, 0, 0);
     uint64_t flags;
     if (rc < 0) return rc;
     flags = irq_save();
@@ -546,8 +561,8 @@ int usermode_kill(uint32_t pid) {
     if (running && running->proc->uid != 0u &&
         (t->proc->uid != running->proc->uid || t->proc->session != running->proc->session ||
          t->proc->logon)) { irq_restore(flags); return -POSIX_EPERM; }
-    if (t == running) usermode_exit(137);
-    finish_task(t, 137);
+    if (t == running) { finish_task(t, 137, 9); (void)schedule_locked(); panic("Killed task resumed"); }
+    finish_task(t, 137, 9);
     irq_restore(flags);
     return 0;
 }
@@ -571,10 +586,21 @@ int usermode_set_priority(uint32_t pid, uint32_t priority) {
 void usermode_exit(int status) {
     (void)irq_save();
     if (!running || running == &tasks[0]) panic("Invalid task exit");
-    finish_task(running, status);
+    finish_task(running, status, 0);
     (void)schedule_locked();
     panic("Zombie task resumed");
 }
 void usermode_fault(uint32_t vector) {
-    usermode_exit(128 + (int)vector);
+    (void)irq_save();
+    if (!running || running == &tasks[0]) panic("Invalid user fault");
+    finish_task(running, 128 + (int)vector, vector == 14u ? 11 : 4);
+    (void)schedule_locked();
+    panic("Faulted task resumed");
 }
+
+#define FORK_FRAME_WORDS 20u
+#define FORK_RETURN_WORD 14u
+#define FORK_SWITCH_WORDS 6u
+#define FORK_IRQ_FLAGS uint64_t
+#define FORK_SAVE_FP(p) __asm__ volatile ("fxsave64 (%0)" : : "r"(p) : "memory")
+#include "usermode_lifecycle.inc"

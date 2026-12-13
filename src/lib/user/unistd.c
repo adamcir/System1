@@ -244,3 +244,17 @@ int file_lperm(const char*path,system1_file_perm_t*out){return posix_result(syst
 int file_chmod(const char*path,unsigned mode){return posix_result(system1_syscall(SYS_FILE_CHMOD,(uint32_t)(uintptr_t)path,mode,0,0));}
 int file_chown(const char*path,unsigned uid,unsigned gid){return posix_result(system1_syscall(SYS_FILE_CHOWN,(uint32_t)(uintptr_t)path,uid,gid,0));}
 int admdo_allowed(void){return posix_result(system1_syscall(SYS_ADMDO_ALLOWED,0,0,0,0));}
+
+int fork(void) { return posix_result(system1_syscall(SYS_FORK,0,0,0,0)); }
+int waitpid(int pid,int* status,unsigned options) {
+    return posix_result(system1_syscall(SYS_WAITPID,(uint32_t)pid,(uint32_t)(uintptr_t)status,options,0));
+}
+int wait(int* status) { return waitpid(-1,status,0); }
+int system1_run(const char* path,char* const argv[],char* const envp[]) {
+    return posix_result(system1_syscall(SYS_RUN_WAIT,(uint32_t)(uintptr_t)path,
+        (uint32_t)(uintptr_t)argv,(uint32_t)(uintptr_t)envp,0));
+}
+int init_session(const char* path,char* const argv[],char* const envp[],const char* tty) {
+    return posix_result(system1_syscall(SYS_INIT_SESSION,(uint32_t)(uintptr_t)path,
+        (uint32_t)(uintptr_t)argv,(uint32_t)(uintptr_t)envp,(uint32_t)(uintptr_t)tty));
+}

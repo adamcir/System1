@@ -14,4 +14,10 @@ void usermode_timer_tick(void);
 void usermode_fault(uint32_t vector) __attribute__((noreturn));
 void usermode_exit(int status) __attribute__((noreturn));
 
+int usermode_start_init(const char* path);
+int usermode_fork(void);
+int usermode_replace(const char* path, char* const argv[], char* const envp[]);
+int usermode_waitpid(int pid, int* status, unsigned options);
+int usermode_spawn_session(const char* path, char* const argv[], char* const envp[], const char* tty);
+
 #endif

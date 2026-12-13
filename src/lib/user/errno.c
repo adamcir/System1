@@ -13,6 +13,8 @@ static unsigned errno_strlen(const char* s) {
 const char* strerror(int errnum) {
     switch (errnum) {
         case 0: return "Success";
+        case ECHILD: return "No child processes";
+        case EAGAIN: return "Resource temporarily unavailable";
         case EPERM: return "Operation not permitted";
         case ENOENT: return "No such file or directory";
         case ESRCH: return "No such process";

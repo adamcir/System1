@@ -78,6 +78,8 @@ for module in ${SMOD_MODULES:-com1 cmos}; do
   cp "$ARTIFACT_DIR/modules/i386/${module}.mod" "$ROOTFS_BUILD_DIR/boot/modules/"
 done
 cp "$USERLAND_DIR"/*.prg "$ROOTFS_BUILD_DIR/bin/"
+mkdir -p "$ROOTFS_BUILD_DIR/sbin"
+mv "$ROOTFS_BUILD_DIR/bin/init.prg" "$ROOTFS_BUILD_DIR/sbin/init.prg"
 if [[ -d "$ROOTFS_BUILD_DIR/boot" ]]; then
   cp "$KERNEL_SKRN" "$ROOTFS_BUILD_DIR/boot/KERNEL.SKR"
   cp "$STAGE1" "$ROOTFS_BUILD_DIR/boot/STAGE1.BIN"

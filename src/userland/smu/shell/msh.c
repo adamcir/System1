@@ -713,7 +713,7 @@ static int run_external(int argc, char** argv) {
     if (n >= 4u && u_streq(argv[0] + n - 4u, ".msh")) {
         char* script_args[] = {"msh", argv[0], 0};
         if (argc != 1) { u_err("msh: script arguments not supported yet\n"); return 2; }
-        return execve("/bin/msh.prg", script_args, env);
+        return system1_run("/bin/msh.prg", script_args, env);
     }
 
     if (u_has_slash(argv[0])) {
@@ -728,7 +728,7 @@ static int run_external(int argc, char** argv) {
     }
 
     (void)argc;
-    return execve(path, argv, env);
+    return system1_run(path, argv, env);
 }
 
 static int run_segment(unsigned start, unsigned end, int* want_exit) {

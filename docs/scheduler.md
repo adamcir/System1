@@ -7,7 +7,7 @@ The x86-64 and both i386 profiles schedule independent Ring 3 SPRG processes on 
 - PIT: 100 Hz, two-tick nominal user-mode quantum (20 ms).
 - Smooth weighted round-robin: priorities 0..31, default 15, weight priority+1.
   Equal-priority tasks rotate and lower-priority runnable tasks still get CPU time.
-- The ISO process table has 64 entries and the floppy table has 8 entries, including PID 1 (protected kernel context). The actual number of processes is limited by available contiguous physical pages.
+- The ISO process table has 64 entries and the floppy table has 8 entries, including PID 0 (kernel idle context) and PID 1 (SInit). The actual number of processes is limited by available contiguous physical pages.
 - Each ISO user task allocates its own 252 KiB physical backing on demand for the existing
   SPRG v1 virtual window 0x60000..0x9efff, 16 KiB kernel stack, register context
   and floating-point state (FXSAVE on x86-64, legacy x87 save on i386). Allocated physical pages are released when the task is reaped, or when creation fails. The active low pages are remapped on each task switch.
@@ -15,11 +15,11 @@ The x86-64 and both i386 profiles schedule independent Ring 3 SPRG processes on 
 - Preemption happens on timer return from Ring 3. Kernel operations are not
   arbitrarily preempted; terminal input and nanosleep explicitly yield.
   A sleeping task is reconsidered on the next timer tick.
-- Existing execve remains synchronous (parent waits); task_spawn is asynchronous.
+- `execve` replaces the current image; `fork` and `waitpid` provide child lifecycle, `task_spawn` is detached and asynchronous.
   Detached tasks are reaped after switching away, and orphaned children are
   reparented to PID 1. User faults end the task rather than freezing every task.
 - SPRG v1 remains a low-address, 64 KiB-file format. This is not a full
-  demand-paged virtual-memory system. No SMP, general Unix signals, job-control groups or POSIX waitpid yet. Accounts and groups are implemented separately; see [Logon](logon.md).
+  demand-paged virtual-memory system. No SMP, general Unix signals, or job-control groups yet. Accounts and groups are implemented separately; see [Logon](logon.md).
 
 ## SMU commands
 
@@ -41,7 +41,7 @@ instruction counter. ps includes ready, running, waiting and zombie states.
 
 ## Independent terminals
 
-PID 1 supervises separate Ring 3 `/bin/syslogon.prg` sessions on VGA tty1 and COM1 ttyS0 when available. Each login session has its own process, identity, memory, cwd and standard descriptors. Logon is restarted after exit or fault, with retry throttling. Boot diagnostics are mirrored until session startup; UART reception remains polled. See [Logon](logon.md).
+Userspace SInit (PID 1) supervises separate Ring 3 `/bin/syslogon.prg` sessions on VGA tty1 and COM1 ttyS0 when available. Each login session has its own process, identity, memory, cwd and standard descriptors. Logon is restarted after exit or fault, with retry throttling. Boot diagnostics are mirrored until session startup; UART reception remains polled. See [Logon](logon.md).
 
     make scheduler-check
     make clean

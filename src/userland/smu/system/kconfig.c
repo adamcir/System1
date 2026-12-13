@@ -52,11 +52,12 @@ static int write_kernel_shell(const char* path) {
     int fd;
     const char* a =
         "# System/1 kernel configuration\n"
-        "version=1\n"
+        "version=2\n"
+        "init=/sbin/init.prg\n"
         "shell=";
     const char* b =
         "\nshells=/etc/shells\n"
-        "fallback=logon\n";
+        "fallback=kernel\n";
 
     if (u_streq(path, "/bin/syslogon.prg")) {
         u_err("kconfig: logon is mandatory, select a post-login shell\n"); return 1;

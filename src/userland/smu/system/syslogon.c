@@ -88,5 +88,5 @@ int main(int argc, char** argv, char** envp) {
         shell_args[1] = 0;
     if (execve(path, shell_args, shell_env) < 0)
         u_err("syslogon: unable to start configured shell\n");
-    return 0; /* Kernel supervisor restarts this terminal. */
+    return 1; /* SInit restarts this terminal after failure. */
 }
