@@ -19,8 +19,7 @@ The x86-64 and both i386 profiles schedule independent Ring 3 SPRG processes on 
   Detached tasks are reaped after switching away, and orphaned children are
   reparented to PID 1. User faults end the task rather than freezing every task.
 - SPRG v1 remains a low-address, 64 KiB-file format. This is not a full
-  demand-paged virtual-memory system. No SMP, general Unix signals, users/groups,
-  job-control groups or POSIX waitpid yet.
+  demand-paged virtual-memory system. No SMP, general Unix signals, job-control groups or POSIX waitpid yet. Accounts and groups are implemented separately; see [Logon](logon.md).
 
 ## SMU commands
 
@@ -42,12 +41,7 @@ instruction counter. ps includes ready, running, waiting and zombie states.
 
 ## Independent terminals
 
-When COM1 RX and the local VGA terminal are available, all profiles' bootstrap launches
-a separate instance of the configured shell bound to /dev/ttyS0, and a local
-instance using the normal VGA/PS2 standard streams. Each has its own process,
-memory, cwd and input/output descriptors. Boot messages still appear on both
-outputs until the shell startup boundary. The serial MSh uses a separate history
-path. UART reception remains polled; automatic shell respawn is not implemented.
+PID 1 supervises separate Ring 3 `/bin/syslogon.prg` sessions on VGA tty1 and COM1 ttyS0 when available. Each login session has its own process, identity, memory, cwd and standard descriptors. Logon is restarted after exit or fault, with retry throttling. Boot diagnostics are mirrored until session startup; UART reception remains polled. See [Logon](logon.md).
 
     make scheduler-check
     make clean
@@ -65,7 +59,7 @@ needed to validate context switching, paging, UART and syscall integration.
 
 ## Floppy boot and independent terminals
 
-The standard command is `make run-img-32`. QEMU defaults to 4 MiB RAM and `-serial stdio`: the VGA window runs the local MSh while the host terminal runs a separate MSh on COM1. There is no separate serial boot target or console-selection setting.
+The standard command is `make run-img-32`. QEMU defaults to 4 MiB RAM. VGA runs the local Logon; use `make run-img-32 QEMUFLP="qemu-system-i386 -m 4M -serial stdio"` for an interactive COM1 Logon in the host terminal. There is no separate serial boot target or console-selection setting.
 
 The image remains a 1.44 MB FAT12 floppy. The kernel still links below 0x60000 and its paging tables cover the first 4 MiB. The BIOS extended-memory size is passed by stage2 and the allocator uses only reported memory above 1 MiB. The floppy profile has eight process slots (including PID 1); a 1 MiB-only machine no longer has enough memory to start userspace with this scheduler and falls back to KSh. The previous single-shell 1 MiB profile is not retained in this build. The same scheduler and 32-bit context switch as the ISO profile are used. FDC I/O remains synchronous and can briefly delay both terminals. Boot messages are mirrored until shell startup; shell I/O is not mirrored.
 
