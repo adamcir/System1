@@ -24,9 +24,10 @@ SECTIONS {
     __program_start = .;
     .text : { *(.text*) *(.rodata*) }
     .data : { *(.data*) }
+    __program_file_end = .;
     .bss : { __bss_start = .; *(.bss*) *(COMMON) }
     __program_end = .;
     /DISCARD/ : { *(.eh_frame*) *(.note*) *(.comment*) }
-    __program_filesz = __bss_start - __program_start;
+    __program_filesz = __program_file_end - __program_start;
     __program_memsz = __program_end - __program_start;
 }
