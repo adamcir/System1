@@ -16,6 +16,11 @@ class NativeModuleTests(unittest.TestCase):
     def test_valid(self):
         self.assertEqual(mksmod.parse(self.good, "i386")["image"], 2)
 
+    def test_previous_api(self):
+        legacy = bytearray(self.good)
+        struct.pack_into("<H", legacy, 6, 4)
+        self.assertEqual(mksmod.parse(bytes(legacy), "i386")["image"], 2)
+
     def test_arch_mismatch(self):
         with self.assertRaises(ValueError):
             mksmod.parse(self.good, "x86_64")

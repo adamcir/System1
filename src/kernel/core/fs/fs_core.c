@@ -1143,6 +1143,18 @@ int fs_core_fstat(uint32_t node_id, fs_stat_t* out_stat) {
     return g_root_driver->fstat(node_id, out_stat);
 }
 
+int fs_core_pin_exec(uint32_t node_id) {
+    if (PSEUDO_IS_FD(node_id)) return FS_ERR_INVALID;
+    if (g_root_driver == fat12_core_driver()) return fat12_core_pin_exec(node_id);
+    if (g_root_driver == ramfs_core_driver()) return ramfs_core_pin_exec(node_id);
+    return g_root_driver ? FS_OK : FS_ERR_INVALID;
+}
+
+void fs_core_unpin_exec(uint32_t node_id) {
+    if (g_root_driver == fat12_core_driver()) fat12_core_unpin_exec(node_id);
+    if (g_root_driver == ramfs_core_driver()) ramfs_core_unpin_exec(node_id);
+}
+
 int fs_core_unlink(const char* path) {
     char full_path[FS_PATH_CAP];
     int rc;

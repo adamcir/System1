@@ -1,315 +1,253 @@
 #include "sprg_core.h"
-#include "fs.h"
 #include "fs_core.h"
 
-#define SPRG_HEADER_SIZE 28u
-#define SPRG_PHDR_SIZE 32u
+#define SPRG_V1_HEADER_SIZE 28u
+#define SPRG_V1_PHDR_SIZE 32u
+#define SPRG_V2_HEADER_SIZE 40u
+#define SPRG_V2_PHDR_SIZE 48u
+#define SPRG_PAGE_SIZE 4096u
 #define SPRG_STREAM_CHUNK 512u
 
 static uint32_t sprg_le32(const uint8_t* p) {
-    return ((uint32_t)p[0]) |
-        ((uint32_t)p[1] << 8) |
-        ((uint32_t)p[2] << 16) |
-        ((uint32_t)p[3] << 24);
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static uint32_t sprg_strlen(const char* s) {
-    uint32_t len = 0u;
-
-    if (s == 0) {
-        return 0u;
-    }
-
-    while (s[len] != '\0') {
-        ++len;
-    }
-
-    return len;
+static uint64_t sprg_le64(const uint8_t* p) {
+    return (uint64_t)sprg_le32(p) | ((uint64_t)sprg_le32(p + 4u) << 32);
 }
 
 static int sprg_has_prg_suffix(const char* path) {
-    uint32_t len = sprg_strlen(path);
+    const char* end = path;
 
-    if (len < 4u) {
-        return 0;
-    }
-
-    return (path[len - 4u] == '.' &&
-        path[len - 3u] == 'p' &&
-        path[len - 2u] == 'r' &&
-        path[len - 1u] == 'g');
+    while (*end) ++end;
+    return end - path >= 4 && end[-4] == '.' &&
+           end[-3] == 'p' && end[-2] == 'r' && end[-1] == 'g';
 }
 
-static int sprg_range_valid(uint32_t offset, uint32_t size, uint32_t file_size) {
-    if (offset > file_size) {
-        return 0;
-    }
-
-    if (size > (file_size - offset)) {
-        return 0;
-    }
-
-    return 1;
+static int sprg_range_valid(uint64_t offset, uint64_t size, uint64_t limit) {
+    return offset <= limit && size <= limit - offset;
 }
 
-static int sprg_segments_overlap(uint32_t left_addr, uint32_t left_size,
-                                 uint32_t right_addr, uint32_t right_size) {
-    uint32_t left_end;
-    uint32_t right_end;
-
-    if (left_size == 0u || right_size == 0u) {
-        return 0;
-    }
-
-    left_end = left_addr + left_size;
-    right_end = right_addr + right_size;
-
-    if (left_end < left_addr || right_end < right_addr) {
-        return 1;
-    }
-
-    return (left_addr < right_end && right_addr < left_end);
+/* Subtract the lower address instead of forming a possibly overflowing end. */
+static int sprg_overlap(uint64_t a, uint64_t asize, uint64_t b, uint64_t bsize) {
+    if (!asize || !bsize) return 0;
+    return a <= b ? b - a < asize : a - b < bsize;
 }
 
-static int sprg_validate_segment_table(sprg_image_t* image) {
-    uint32_t i;
-    uint32_t j;
-
-    for (i = 0u; i < image->segment_count; ++i) {
-        sprg_segment_t* seg = &image->segments[i];
-
-        if (seg->type != SPRG_PHDR_LOAD) {
-            return SPRG_ERR_UNSUPPORTED;
-        }
-
-        if (seg->memsz < seg->filesz) {
-            return SPRG_ERR_BAD_HEADER;
-        }
-
-        if (sprg_range_valid(seg->offset, seg->filesz, image->file_size) == 0) {
-            return SPRG_ERR_BAD_HEADER;
-        }
-
-        if (seg->reserved != 0u) {
-            return SPRG_ERR_BAD_HEADER;
-        }
-
-        for (j = i + 1u; j < image->segment_count; ++j) {
-            if (sprg_segments_overlap(seg->vaddr, seg->memsz,
-                                      image->segments[j].vaddr,
-                                      image->segments[j].memsz) != 0) {
-                return SPRG_ERR_BAD_HEADER;
-            }
-        }
-    }
-
-    return SPRG_OK;
-}
-
-static int sprg_read_exact(uint32_t node_id, uint32_t offset,
-                           uint8_t* buffer, uint32_t size) {
+int sprg_core_read_image(uint32_t node, uint64_t offset, void* dest, uint32_t size) {
+    uint8_t* buffer = dest;
     uint32_t done = 0u;
+
+    /* The current filesystem backends represent file sizes using uint32_t. */
+    if (!sprg_range_valid(offset, size, 0xffffffffu)) return SPRG_ERR_TOO_LARGE;
+    if (size && !dest) return SPRG_ERR_INVALID;
 
     while (done < size) {
         uint32_t chunk = size - done;
         uint32_t got = 0u;
         int rc;
 
-        if (chunk > SPRG_STREAM_CHUNK) {
-            chunk = SPRG_STREAM_CHUNK;
-        }
-
-        rc = fs_core_read(node_id, offset + done,
-                          (char*)(buffer + done), chunk, &got);
-        if (rc != FS_OK || got == 0u) {
-            return SPRG_ERR_INVALID;
-        }
-
+        if (chunk > SPRG_STREAM_CHUNK) chunk = SPRG_STREAM_CHUNK;
+        rc = fs_core_read(node, (uint32_t)offset + done,
+                          (char*)buffer + done, chunk, &got);
+        if (rc != FS_OK || got == 0u || got > chunk) return SPRG_ERR_INVALID;
         done += got;
     }
-
     return SPRG_OK;
+}
+
+static void sprg_decode_segment(const uint8_t* record, uint32_t version, sprg_segment_t* seg) {
+    seg->type = sprg_le32(record);
+    if (version == SPRG_VERSION_V1) {
+        seg->offset = sprg_le32(record + 4u);
+        seg->vaddr = sprg_le32(record + 8u);
+        seg->filesz = sprg_le32(record + 12u);
+        seg->memsz = sprg_le32(record + 16u);
+        seg->flags = sprg_le32(record + 20u);
+        seg->align = sprg_le32(record + 24u);
+        seg->reserved = sprg_le32(record + 28u);
+    } else {
+        seg->flags = sprg_le32(record + 4u);
+        seg->offset = sprg_le64(record + 8u);
+        seg->vaddr = sprg_le64(record + 16u);
+        seg->filesz = sprg_le64(record + 24u);
+        seg->memsz = sprg_le64(record + 32u);
+        seg->align = sprg_le64(record + 40u);
+        seg->reserved = 0u;
+    }
+}
+
+static int sprg_validate_segment(const sprg_image_t* image, const sprg_segment_t* seg,
+                                 uint64_t first_data) {
+    if (seg->type != SPRG_PHDR_LOAD) return SPRG_ERR_UNSUPPORTED;
+    if (seg->filesz > seg->memsz || seg->reserved ||
+        !sprg_range_valid(seg->offset, seg->filesz, image->file_size) ||
+        !sprg_range_valid(seg->vaddr, seg->memsz, image->version == SPRG_VERSION_V1
+                                               ? 0xffffffffu : ~(uint64_t)0) ||
+        (seg->flags & ~(SPRG_FLAG_R | SPRG_FLAG_W | SPRG_FLAG_X))) {
+        return SPRG_ERR_BAD_HEADER;
+    }
+
+    if (image->version == SPRG_VERSION_V2 &&
+        (!seg->memsz || seg->align < SPRG_PAGE_SIZE ||
+         (seg->align & (seg->align - 1u)) || (seg->vaddr & (seg->align - 1u)) ||
+         (seg->filesz && seg->offset < first_data) ||
+         !(seg->flags & SPRG_FLAG_R) ||
+         ((seg->flags & SPRG_FLAG_W) && (seg->flags & SPRG_FLAG_X)))) {
+        return SPRG_ERR_BAD_HEADER;
+    }
+    return SPRG_OK;
+}
+
+static int sprg_parse(uint32_t node, uint32_t expected_arch, sprg_image_t* image) {
+    uint8_t header[SPRG_V2_HEADER_SIZE];
+    uint8_t record[SPRG_V2_PHDR_SIZE];
+    uint32_t header_size;
+    uint32_t record_size;
+    uint32_t flags;
+    uint32_t i;
+    uint64_t phoff;
+    uint64_t first_data;
+    int valid_entry = 0;
+    int rc;
+
+    rc = sprg_core_read_image(node, 0u, header, 8u);
+    if (rc != SPRG_OK) return rc;
+    if (header[0] != SPRG_MAGIC0 || header[1] != SPRG_MAGIC1 ||
+        header[2] != SPRG_MAGIC2 || header[3] != SPRG_MAGIC3) return SPRG_ERR_BAD_MAGIC;
+
+    image->version = sprg_le32(header + 4u);
+    if (image->version == SPRG_VERSION_V1) {
+        header_size = SPRG_V1_HEADER_SIZE;
+        record_size = SPRG_V1_PHDR_SIZE;
+    } else if (image->version == SPRG_VERSION_V2) {
+        header_size = SPRG_V2_HEADER_SIZE;
+        record_size = SPRG_V2_PHDR_SIZE;
+    } else {
+        return SPRG_ERR_BAD_VERSION;
+    }
+
+    rc = sprg_core_read_image(node, 8u, header + 8u, header_size - 8u);
+    if (rc != SPRG_OK) return rc;
+    image->arch = sprg_le32(header + 8u);
+    if (image->arch != expected_arch) return SPRG_ERR_BAD_ARCH;
+
+    if (image->version == SPRG_VERSION_V1) {
+        image->entry = sprg_le32(header + 12u);
+        phoff = sprg_le32(header + 16u);
+        image->segment_count = sprg_le32(header + 20u);
+        flags = sprg_le32(header + 24u);
+    } else {
+        flags = sprg_le32(header + 12u) | sprg_le32(header + 36u);
+        image->entry = sprg_le64(header + 16u);
+        phoff = sprg_le64(header + 24u);
+        image->segment_count = sprg_le32(header + 32u);
+    }
+
+    if (flags || !image->segment_count || image->segment_count > SPRG_MAX_PHDRS ||
+        phoff < header_size ||
+        !sprg_range_valid(phoff, image->segment_count * record_size, image->file_size)) {
+        return SPRG_ERR_BAD_HEADER;
+    }
+    first_data = phoff + image->segment_count * record_size;
+
+    for (i = 0u; i < image->segment_count; ++i) {
+        sprg_segment_t* seg = &image->segments[i];
+        uint32_t j;
+
+        rc = sprg_core_read_image(node, phoff + i * record_size, record, record_size);
+        if (rc != SPRG_OK) return rc;
+        sprg_decode_segment(record, image->version, seg);
+        rc = sprg_validate_segment(image, seg, first_data);
+        if (rc != SPRG_OK) return rc;
+
+        for (j = 0u; j < i; ++j) {
+            const sprg_segment_t* other = &image->segments[j];
+            if (sprg_overlap(seg->vaddr, seg->memsz, other->vaddr, other->memsz) ||
+                (image->version == SPRG_VERSION_V2 &&
+                 sprg_overlap(seg->offset, seg->filesz, other->offset, other->filesz))) {
+                return SPRG_ERR_BAD_HEADER;
+            }
+        }
+
+        if ((seg->flags & SPRG_FLAG_X) && image->entry >= seg->vaddr &&
+            image->entry - seg->vaddr < (image->version == SPRG_VERSION_V1
+                                        ? seg->memsz : seg->filesz)) valid_entry = 1;
+    }
+
+    return valid_entry ? SPRG_OK : SPRG_ERR_BAD_HEADER;
+}
+
+int sprg_core_open_image(const char* path, uint32_t expected_arch,
+                         sprg_image_t* out_image, uint32_t* out_node) {
+    fs_stat_t st;
+    uint32_t node;
+    int rc;
+
+    if (!path || !out_image || !out_node || !sprg_has_prg_suffix(path)) return SPRG_ERR_INVALID;
+    rc = fs_core_access(path, 1u);
+    if (rc != FS_OK) return rc == FS_ERR_NOT_FOUND ? SPRG_ERR_NOT_FOUND : SPRG_ERR_INVALID;
+    rc = fs_core_open(path, FS_O_RDONLY, &node);
+    if (rc != FS_OK) return rc == FS_ERR_NOT_FOUND ? SPRG_ERR_NOT_FOUND : SPRG_ERR_INVALID;
+
+    if (fs_core_fstat(node, &st) != FS_OK || (st.mode & 0170000u) != FS_MODE_FILE ||
+        fs_core_pin_exec(node) != FS_OK) {
+        (void)fs_core_close(node);
+        return SPRG_ERR_INVALID;
+    }
+
+    out_image->file_size = st.size;
+    rc = sprg_parse(node, expected_arch, out_image);
+    if (rc != SPRG_OK) {
+        sprg_core_close_image(node);
+        return rc;
+    }
+    *out_node = node;
+    return SPRG_OK;
+}
+
+void sprg_core_close_image(uint32_t node) {
+    fs_core_unpin_exec(node);
+    (void)fs_core_close(node);
 }
 
 int sprg_core_validate_file(const char* path, uint32_t expected_arch,
                             sprg_image_t* out_image) {
-    uint8_t header[SPRG_HEADER_SIZE];
-    uint8_t phdr[SPRG_PHDR_SIZE];
-    fs_stat_t st;
-    uint32_t node_id = 0u;
-    uint32_t version;
-    uint32_t arch;
-    uint32_t phoff;
-    uint32_t phnum;
-    uint32_t flags;
-    uint32_t i;
-    int rc;
+    uint32_t node;
+    int rc = sprg_core_open_image(path, expected_arch, out_image, &node);
 
-    if (path == 0 || out_image == 0 || sprg_has_prg_suffix(path) == 0) {
-        return SPRG_ERR_INVALID;
-    }
-
-    rc = fs_stat(path, &st);
-    if (rc != FS_OK) {
-        return (rc == FS_ERR_NOT_FOUND) ? SPRG_ERR_NOT_FOUND : SPRG_ERR_INVALID;
-    }
-
-    if (fs_core_access(path,1u) != FS_OK) return SPRG_ERR_INVALID;
-    if ((st.mode & 0170000u) != FS_MODE_FILE) {
-        return SPRG_ERR_INVALID;
-    }
-
-    if (st.size > SPRG_MAX_FILE_SIZE) {
-        return SPRG_ERR_TOO_LARGE;
-    }
-
-    rc = fs_core_open(path, FS_O_RDONLY, &node_id);
-    if (rc != FS_OK) {
-        return (rc == FS_ERR_NOT_FOUND) ? SPRG_ERR_NOT_FOUND : SPRG_ERR_INVALID;
-    }
-
-    rc = sprg_read_exact(node_id, 0u, header, SPRG_HEADER_SIZE);
-    if (rc != SPRG_OK) {
-        (void)fs_core_close(node_id);
-        return rc;
-    }
-
-    if (header[0] != SPRG_MAGIC0 ||
-        header[1] != SPRG_MAGIC1 ||
-        header[2] != SPRG_MAGIC2 ||
-        header[3] != SPRG_MAGIC3) {
-        (void)fs_core_close(node_id);
-        return SPRG_ERR_BAD_MAGIC;
-    }
-
-    version = sprg_le32(&header[4]);
-    arch = sprg_le32(&header[8]);
-    out_image->entry = sprg_le32(&header[12]);
-    phoff = sprg_le32(&header[16]);
-    phnum = sprg_le32(&header[20]);
-    flags = sprg_le32(&header[24]);
-
-    if (version != SPRG_VERSION) {
-        (void)fs_core_close(node_id);
-        return SPRG_ERR_BAD_VERSION;
-    }
-
-    if (arch != expected_arch) {
-        (void)fs_core_close(node_id);
-        return SPRG_ERR_BAD_ARCH;
-    }
-
-    if (flags != 0u || phnum == 0u || phnum > SPRG_MAX_PHDRS) {
-        (void)fs_core_close(node_id);
-        return SPRG_ERR_BAD_HEADER;
-    }
-
-    if (sprg_range_valid(phoff, phnum * SPRG_PHDR_SIZE, st.size) == 0) {
-        (void)fs_core_close(node_id);
-        return SPRG_ERR_BAD_HEADER;
-    }
-
-    out_image->arch = arch;
-    out_image->segment_count = phnum;
-    out_image->file_size = st.size;
-
-    for (i = 0u; i < phnum; ++i) {
-        sprg_segment_t* seg = &out_image->segments[i];
-
-        rc = sprg_read_exact(node_id, phoff + (i * SPRG_PHDR_SIZE),
-                             phdr, SPRG_PHDR_SIZE);
-        if (rc != SPRG_OK) {
-            (void)fs_core_close(node_id);
-            return rc;
-        }
-
-        seg->type = sprg_le32(&phdr[0]);
-        seg->offset = sprg_le32(&phdr[4]);
-        seg->vaddr = sprg_le32(&phdr[8]);
-        seg->filesz = sprg_le32(&phdr[12]);
-        seg->memsz = sprg_le32(&phdr[16]);
-        seg->flags = sprg_le32(&phdr[20]);
-        seg->align = sprg_le32(&phdr[24]);
-        seg->reserved = sprg_le32(&phdr[28]);
-    }
-
-    (void)fs_core_close(node_id);
-    return sprg_validate_segment_table(out_image);
+    if (rc == SPRG_OK) sprg_core_close_image(node);
+    return rc;
 }
 
 int sprg_core_load_file(const char* path, uint32_t expected_arch,
                         uintptr_t user_min, uintptr_t user_max,
                         sprg_image_t* out_image) {
-    uint32_t node_id = 0u;
+    uint32_t node;
     uint32_t i;
-    uint8_t entry_is_executable = 0u;
     int rc;
 
-    if (user_min >= user_max) {
-        return SPRG_ERR_INVALID;
-    }
-
-    rc = sprg_core_validate_file(path, expected_arch, out_image);
-    if (rc != SPRG_OK) {
-        return rc;
-    }
-
-    rc = fs_core_open(path, FS_O_RDONLY, &node_id);
-    if (rc != FS_OK) {
-        return (rc == FS_ERR_NOT_FOUND) ? SPRG_ERR_NOT_FOUND : SPRG_ERR_INVALID;
-    }
+    if (user_min >= user_max) return SPRG_ERR_INVALID;
+    rc = sprg_core_open_image(path, expected_arch, out_image, &node);
+    if (rc != SPRG_OK) return rc;
 
     for (i = 0u; i < out_image->segment_count; ++i) {
-        sprg_segment_t* seg = &out_image->segments[i];
-        uintptr_t start = (uintptr_t)seg->vaddr;
-        uintptr_t end = start + (uintptr_t)seg->memsz;
-        uint32_t done = 0u;
-        uint32_t j;
+        const sprg_segment_t* seg = &out_image->segments[i];
+        uint8_t* start;
+        uintptr_t j;
 
-        if (end < start || start < user_min || end > user_max) {
-            (void)fs_core_close(node_id);
-            return SPRG_ERR_BAD_HEADER;
+        if (seg->vaddr < user_min || !sprg_range_valid(seg->vaddr, seg->memsz, user_max)) {
+            rc = SPRG_ERR_BAD_HEADER;
+            break;
         }
 
-        if ((seg->flags & ~(SPRG_FLAG_R | SPRG_FLAG_W | SPRG_FLAG_X)) != 0u) {
-            (void)fs_core_close(node_id);
-            return SPRG_ERR_BAD_HEADER;
-        }
-
-        if ((seg->flags & SPRG_FLAG_X) != 0u &&
-            (uintptr_t)out_image->entry >= start &&
-            (uintptr_t)out_image->entry < end) {
-            entry_is_executable = 1u;
-        }
-
-        while (done < seg->filesz) {
-            uint32_t chunk = seg->filesz - done;
-            uint32_t got = 0u;
-
-            if (chunk > SPRG_STREAM_CHUNK) {
-                chunk = SPRG_STREAM_CHUNK;
-            }
-
-            rc = fs_core_read(node_id, seg->offset + done,
-                              (char*)(start + done), chunk, &got);
-            if (rc != FS_OK || got == 0u) {
-                (void)fs_core_close(node_id);
-                return SPRG_ERR_INVALID;
-            }
-
-            done += got;
-        }
-
-        for (j = seg->filesz; j < seg->memsz; ++j) {
-            ((uint8_t*)start)[j] = 0u;
-        }
+        start = (uint8_t*)(uintptr_t)seg->vaddr;
+        rc = sprg_core_read_image(node, seg->offset, start, (uint32_t)seg->filesz);
+        if (rc != SPRG_OK) break;
+        for (j = (uintptr_t)seg->filesz; j < (uintptr_t)seg->memsz; ++j) start[j] = 0u;
     }
 
-    (void)fs_core_close(node_id);
-
-    if (entry_is_executable == 0u) {
-        return SPRG_ERR_BAD_HEADER;
-    }
-
-    return SPRG_OK;
+    sprg_core_close_image(node);
+    return rc;
 }

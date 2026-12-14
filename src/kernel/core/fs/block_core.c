@@ -1,6 +1,40 @@
 #include "block_core.h"
 
 static block_device_t* g_root_device = 0;
+static struct {
+    char name[BLOCK_DEVICE_NAME_CAP];
+    block_device_t device;
+} devices[BLOCK_DEVICE_CAP];
+static uint32_t device_count;
+
+uint32_t block_core_device_count(void) {
+    return device_count;
+}
+
+block_device_t* block_core_find_device(const char* name) {
+    uint32_t i;
+    if (!name) return 0;
+    for (i = 0; i < device_count; ++i) {
+        uint32_t j = 0;
+        while (devices[i].name[j] && devices[i].name[j] == name[j]) ++j;
+        if (devices[i].name[j] == name[j]) return &devices[i].device;
+    }
+    return 0;
+}
+
+int block_core_register_device(const char* name, const block_device_t* device) {
+    uint32_t len = 0;
+    uint32_t i;
+    if (!name || !device || !device->read || device->sector_size != 512u ||
+        !device->sector_count || device_count == BLOCK_DEVICE_CAP)
+        return FS_ERR_INVALID;
+    while (len < BLOCK_DEVICE_NAME_CAP && name[len]) ++len;
+    if (!len || len == BLOCK_DEVICE_NAME_CAP) return FS_ERR_INVALID;
+    if (block_core_find_device(name)) return FS_ERR_EXISTS;
+    for (i = 0; i <= len; ++i) devices[device_count].name[i] = name[i];
+    devices[device_count++].device = *device;
+    return FS_OK;
+}
 
 void block_core_set_root_device(block_device_t* dev) {
     g_root_device = dev;

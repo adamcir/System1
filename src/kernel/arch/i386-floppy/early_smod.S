@@ -31,12 +31,6 @@ __smod_floppy_fdc_begin:
 .incbin "build/artifacts/modules/i386/fdc.mod"
 __smod_floppy_fdc_end:
 .balign 16
-.globl __smod_floppy_vga_begin
-.globl __smod_floppy_vga_end
-__smod_floppy_vga_begin:
-.incbin "build/artifacts/modules/i386/vga.mod"
-__smod_floppy_vga_end:
-.balign 16
 .globl __smod_floppy_ps2_begin
 .globl __smod_floppy_ps2_end
 __smod_floppy_ps2_begin:

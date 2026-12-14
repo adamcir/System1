@@ -4,17 +4,32 @@ I386_LD ?= $(shell command -v i686-elf-ld 2>/dev/null || command -v i686-linux-g
 ROOT_DIR := ../..
 ARCH ?= i386
 BUILD_DIR := build/$(ARCH)
+SPRG_VERSION ?= 1
 ifeq ($(ARCH),x86_64)
 I386_CC := $(shell command -v x86_64-elf-gcc 2>/dev/null || command -v x86_64-linux-gnu-gcc 2>/dev/null || command -v gcc)
 I386_LD := $(shell command -v x86_64-elf-ld 2>/dev/null || command -v x86_64-linux-gnu-ld 2>/dev/null || command -v ld)
 ARCH_FLAGS := -m64 -mno-red-zone -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables
 LD_ARCH := elf_x86_64
+SPRG_ARCH := 2
 else
 ARCH_FLAGS := -m32 -mno-sse -mno-mmx
 LD_ARCH := elf_i386
+SPRG_ARCH := 1
 endif
+
+ifeq ($(SPRG_VERSION),1)
+COMMAND_LINKER := linker.command.$(ARCH).ld
+SHELL_LINKER := linker.shell.$(ARCH).ld
+else ifeq ($(SPRG_VERSION),2)
+COMMAND_LINKER := linker.sprg.v2.ld
+SHELL_LINKER := $(COMMAND_LINKER)
+SPRG_LINK_FLAGS := --defsym=__sprg_arch=$(SPRG_ARCH)
+else
+$(error Unsupported SPRG_VERSION $(SPRG_VERSION))
+endif
+SPRG_FORMAT_STAMP := $(BUILD_DIR)/.sprg-v$(SPRG_VERSION)
 SMU_DIR := smu
-CFLAGS := -ffreestanding -fno-pic -fno-pie -fno-stack-protector -nostdlib -nostdinc -Os -Wall -Wextra -I$(ROOT_DIR)/include
+CFLAGS := -ffreestanding -fno-pic -fno-pie -fno-stack-protector -nostdlib -nostdinc -Os -Wall -Wextra -I$(ROOT_DIR)/include -MMD -MP
 
 SMU_FS_COMMANDS := cat ls mkdir pwd rm touch ln readlink write stat
 SMU_CORE_COMMANDS := echo help history clear sleep true false
@@ -35,6 +50,8 @@ COMMON_OBJS := \
 	$(BUILD_DIR)/unistd.o \
 	$(BUILD_DIR)/syscall.o \
 	$(BUILD_DIR)/errno.o
+USERLAND_OBJS := $(COMMON_OBJS) $(COMMAND_PRGS:.prg=.o) \
+	$(addprefix $(BUILD_DIR)/,msh.o redir.o init.o proctest.o)
 
 .PHONY: all check clean smu sinit process-check bomb
 
@@ -86,18 +103,23 @@ $(BUILD_DIR)/init.o: sinit/init.c | $(BUILD_DIR)
 $(BUILD_DIR)/redir.o: $(SMU_DIR)/shell/redir.c $(SMU_DIR)/shell/redir.h | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
-$(MSH_PRG): linker.shell.$(ARCH).ld $(BUILD_DIR)/msh.o $(BUILD_DIR)/redir.o $(COMMON_OBJS)
-	$(I386_LD) -m $(LD_ARCH) -T linker.shell.$(ARCH).ld --oformat=binary -o $@ $(BUILD_DIR)/msh.o $(BUILD_DIR)/redir.o $(COMMON_OBJS)
+$(SPRG_FORMAT_STAMP): | $(BUILD_DIR)
+	rm -f $(BUILD_DIR)/.sprg-v1 $(BUILD_DIR)/.sprg-v2
+	touch $@
 
-$(BUILD_DIR)/%.prg: linker.command.$(ARCH).ld $(BUILD_DIR)/%.o $(COMMON_OBJS)
-	$(I386_LD) -m $(LD_ARCH) -T linker.command.$(ARCH).ld --oformat=binary -o $@ $(BUILD_DIR)/$*.o $(COMMON_OBJS)
+$(MSH_PRG): $(SHELL_LINKER) $(SPRG_FORMAT_STAMP) $(BUILD_DIR)/msh.o $(BUILD_DIR)/redir.o $(COMMON_OBJS)
+	$(I386_LD) -m $(LD_ARCH) $(SPRG_LINK_FLAGS) -T $(SHELL_LINKER) --oformat=binary -o $@ $(BUILD_DIR)/msh.o $(BUILD_DIR)/redir.o $(COMMON_OBJS)
+
+$(BUILD_DIR)/%.prg: $(COMMAND_LINKER) $(SPRG_FORMAT_STAMP) $(BUILD_DIR)/%.o $(COMMON_OBJS)
+	$(I386_LD) -m $(LD_ARCH) $(SPRG_LINK_FLAGS) -T $(COMMAND_LINKER) --oformat=binary -o $@ $(BUILD_DIR)/$*.o $(COMMON_OBJS)
 
 check: all
 	@for f in $(MSH_PRG) $(COMMAND_PRGS) $(BUILD_DIR)/init.prg; do \
-		test "$$(od -An -tx1 -N4 $$f | tr -d ' \n')" = "53505247" || exit 1; \
-		size="$$(stat -c '%s' $$f)"; \
-		test "$$size" -le 65536 || { echo "$$f exceeds SPRG 64 KiB file limit ($$size bytes)"; exit 1; }; \
+		test "$$(od -An -tx1 -N8 $$f | tr -d ' \n')" = "535052470$(SPRG_VERSION)000000" || exit 1; \
 	done
 
 clean:
 	rm -rf build
+
+$(USERLAND_OBJS): Makefile
+-include $(USERLAND_OBJS:.o=.d)

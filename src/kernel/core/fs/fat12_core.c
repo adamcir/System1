@@ -24,6 +24,7 @@ typedef struct {
 
 typedef struct {
     uint8_t used;
+    uint8_t exec_pinned;
     uint32_t cluster;
     uint32_t size;
     uint32_t flags;
@@ -39,6 +40,18 @@ static uint8_t g_fat12_sector[512];
 static uint8_t g_fat12_work_sector[512];
 static uint8_t g_fat12_write_buffer[FAT12_WRITE_BUFFER_CAP];
 static fat12_open_file_t g_fat12_open_files[FAT12_OPEN_FILE_CAP];
+
+/* FAT12 files have unique nonzero first clusters while open for execution.
+ * Match on media identity so alternate path spellings are protected too.
+ */
+static int fat12_exec_cluster_pinned(const block_device_t* dev, uint32_t cluster) {
+    if (dev != g_fat12_dev || !cluster) return 0;
+    for (uint32_t i = 0u; i < FAT12_OPEN_FILE_CAP; ++i) {
+        const fat12_open_file_t* open_file = &g_fat12_open_files[i];
+        if (open_file->used && open_file->exec_pinned && open_file->cluster == cluster) return 1;
+    }
+    return 0;
+}
 
 typedef struct {
     uint32_t lba;
@@ -1277,6 +1290,7 @@ int fat12_core_write_file_on_device(block_device_t* dev, const char* path, const
         if ((attr & FAT12_ATTR_DIRECTORY) != 0u) {
             return FS_ERR_EXISTS;
         }
+        if (fat12_exec_cluster_pinned(dev, old_cluster)) return FS_ERR_ACCESS;
         have_entry = 1;
         if (old_cluster != 0u) {
             rc = fat12_dev_free_cluster_chain(dev, &bpb, old_cluster);
@@ -1381,6 +1395,7 @@ int fat12_core_unlink_on_device(block_device_t* dev, const char* path) {
     if ((attr & FAT12_ATTR_DIRECTORY) != 0u) {
         return FS_ERR_IS_DIR;
     }
+    if (fat12_exec_cluster_pinned(dev, first_cluster)) return FS_ERR_ACCESS;
 
     /*
      * Remove the directory entry first. If freeing the old chain then fails,
@@ -2150,6 +2165,7 @@ static int fat12_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
     for (i = 0u; i < FAT12_OPEN_FILE_CAP; ++i) {
         if (g_fat12_open_files[i].used == 0u) {
             g_fat12_open_files[i].used = 1u;
+            g_fat12_open_files[i].exec_pinned = 0u;
             g_fat12_open_files[i].cluster = cluster;
             g_fat12_open_files[i].size = size;
             g_fat12_open_files[i].flags = flags;
@@ -2160,6 +2176,24 @@ static int fat12_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
     }
 
     return FS_ERR_NO_SPACE;
+}
+
+int fat12_core_pin_exec(uint32_t node_id) {
+    fat12_open_file_t* file;
+
+    if (!node_id || node_id > FAT12_OPEN_FILE_CAP) return FS_ERR_INVALID;
+    file = &g_fat12_open_files[node_id - 1u];
+    if (!file->used || !file->cluster || (file->flags & FS_O_RDWR) != FS_O_RDONLY) {
+        return FS_ERR_INVALID;
+    }
+    file->exec_pinned = 1u;
+    return FS_OK;
+}
+
+void fat12_core_unpin_exec(uint32_t node_id) {
+    if (node_id && node_id <= FAT12_OPEN_FILE_CAP) {
+        g_fat12_open_files[node_id - 1u].exec_pinned = 0u;
+    }
 }
 
 static int fat12_read(uint32_t node_id, uint32_t offset, char* buffer, uint32_t cap, uint32_t* out_size) {

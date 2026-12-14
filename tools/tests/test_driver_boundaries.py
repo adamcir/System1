@@ -40,7 +40,7 @@ class DriverBoundaries(unittest.TestCase):
             with self.subTest(arch=arch):
                 code = (KERNEL / "arch" / arch / "kernel.c").read_text(encoding="utf-8")
                 self.assertIn("platform_early_init();", code)
-                self.assertLess(code.index("platform_early_init();"), code.index("tty_init();"))
+                self.assertLess(code.index("platform_early_init();"), code.index("paging_init("))
         floppy = (KERNEL / "arch/i386-floppy/kernel.c").read_text(encoding="utf-8")
         self.assertIn("floppy_controller_platform_init();", floppy)
 
@@ -53,26 +53,28 @@ class DriverBoundaries(unittest.TestCase):
                 self.assertLess(code.index("smod_boot_early_init("), code.index("mm_init("))
                 self.assertLess(code.index("smod_boot_early_init("), code.index("bootstrap_init("))
 
-    def test_preloaded_module_sources(self):
+    def test_floppy_preloaded_module_sources(self):
         asm = (KERNEL / "arch/i386-floppy/early_smod.S").read_text(encoding="utf-8")
-        self.assertIn('.incbin "build/artifacts/modules/i386/com1.mod"', asm)
-        self.assertIn('.incbin "build/artifacts/modules/i386/cmos.mod"', asm)
-        for name in ("picpit", "fdc"):
-            self.assertIn(f'.incbin "build/artifacts/modules/i386/{name}.mod"', asm)
-        for name in ("vga", "ps2"):
-            self.assertNotIn(f'.incbin "build/artifacts/modules/i386/{name}.mod"', asm)
-        for arch in ("i386", "x86_64"):
-            cfg = (ROOT / "rootfs" / arch / "boot/grub/grub.cfg").read_text(encoding="utf-8")
-            self.assertIn("smod:com1.mod", cfg)
-            self.assertIn("smod:cmos.mod", cfg)
+        modules = set(re.findall(r'\.incbin "[^"]*/([^/"]+\.mod)"', asm))
+        self.assertEqual(modules, {"com1.mod", "cmos.mod", "picpit.mod", "ps2.mod", "fdc.mod"})
+        floppy = (KERNEL / "arch/i386-floppy/kernel.c").read_text(encoding="utf-8")
+        self.assertLess(floppy.index("fs_core_mount_boot_media()"), floppy.index("smod_boot_load_all("))
+
+    def test_iso_loader_passes_early_modules(self):
+        asm = (ROOT / "src/boot/slb/platform/x86/bios/iso.asm").read_text(encoding="utf-8")
+        for name in ("com1", "cmos"):
+            self.assertIn(f"'smod:{name}.mod'", asm)
+            self.assertIn(f"dw mod_{name},tag_{name}", asm)
 
     def test_build_includes_cpu_and_hardware_drivers(self):
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-        for target in ("I386", "X64", "FLP"):
+        for target in ("I386", "X64"):
             self.assertIn(
                 f"{target}_MODULE_SRCS := $(call module_all_srcs,$(KDIR_{target})) $(PC_DRIVER_SRCS) $(X86_ARCH_SRCS)",
                 makefile,
             )
+        self.assertRegex(makefile, r"(?m)^FLP_MODULE_SRCS := .*\$\(FLP_PC_DRIVER_SRCS\) \$\(X86_ARCH_SRCS\)$")
+        self.assertIn("FLP_PC_DRIVER_SRCS := $(filter-out $(PC_DRIVER_DIR)/vga_display.c $(PC_DRIVER_DIR)/vga_text.c,$(PC_DRIVER_SRCS))", makefile)
 
 
 if __name__ == "__main__":

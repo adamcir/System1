@@ -12,6 +12,7 @@
 #include "posix.h"
 #include "fs_core.h"
 #include "mm_core.h"
+#include "user_vm_core.h"
 
 /* Native long-mode SPRG v1 userspace in reserved low memory. */
 #define GDT_KERNEL_CODE 0x08u
@@ -48,6 +49,7 @@ extern void paging_task_map(uintptr_t backing);
 typedef struct {
     process_t* proc;
     uintptr_t rsp, backing, stack;
+    user_vm_t* vm;
     uint64_t wake;
     uint32_t wait_pid;
     int wait_status;
@@ -80,7 +82,20 @@ static void idle_locked(void) {
     p->state = PROCESS_STATE_RUNNING;
 }
 static uintptr_t task_memory(task_t* t) {
-    return t->backing;
+    return t->vm ? user_vm_space(t->vm) : t->backing;
+}
+
+static void task_select_memory(task_t* t) {
+    if (t->vm) paging_space_select(user_vm_space(t->vm));
+    else {
+        paging_space_select(0u);
+        paging_task_map(t->backing);
+    }
+}
+
+static void task_release_memory(task_t* t) {
+    if (t->vm) user_vm_destroy(t->vm);
+    if (t->backing) mm_core_free_pages((void*)t->backing, TASK_USER_SIZE / 4096u);
 }
 static void copy_bytes(void* dst, const void* src, uint32_t size) {
     uint32_t i;
@@ -107,9 +122,8 @@ static int sprg_error_to_posix(int rc) {
 static int image_fits_slot(const sprg_image_t* image, uintptr_t min, uintptr_t max) {
     uint32_t i;
     for (i = 0u; i < image->segment_count; ++i) {
-        uintptr_t start = (uintptr_t)image->segments[i].vaddr;
-        uintptr_t end = start + (uintptr_t)image->segments[i].memsz;
-        if (end < start || start < min || end > max) {
+        uint64_t start = image->segments[i].vaddr;
+        if (start < min || start > max || image->segments[i].memsz > max - start) {
             return 0;
         }
     }
@@ -251,7 +265,7 @@ static task_t* find_task(uint32_t pid) {
 
 static void reap_task(task_t* t) {
     process_core_reap(t->proc);
-    mm_core_free_pages((void*)t->backing, TASK_USER_SIZE / 4096u);
+    task_release_memory(t);
     mm_core_free_pages((void*)t->stack, USERMODE_KERNEL_STACK_SIZE / 4096u);
     zero_bytes(t, sizeof(*t));
 }
@@ -331,7 +345,7 @@ static int schedule_locked(void) {
     quantum = 0u;
     process_core_select(next->proc);
     g_usermode_tss.rsp0 = next->stack + USERMODE_KERNEL_STACK_SIZE;
-    paging_task_map(task_memory(next));
+    task_select_memory(next);
     usermode_context_switch(&old->rsp, next->rsp, old->fx, next->fx);
     return 1;
 }
@@ -357,9 +371,25 @@ static void task_enter(void) {
     usermode_x64_enter(running->proc->entry_ip, running->proc->user_sp);
 }
 
-static int user_pointer_ok(const void* ptr, uintptr_t size) {
-    uintptr_t p = (uintptr_t)ptr;
+int usermode_user_span(uintptr_t p, uintptr_t size, int write) {
+    if (running && running->vm) {
+        uint64_t flags = irq_save();
+        int valid = user_vm_prepare(running->vm, p, size, write ? PAGING_USER_WRITE : 0u);
+        irq_restore(flags);
+        return valid;
+    }
     return p >= TASK_USER_BASE && size <= TASK_USER_SIZE && p <= TASK_USER_END - size;
+}
+
+static int user_pointer_ok(const void* ptr, uintptr_t size) {
+    return usermode_user_span((uintptr_t)ptr, size, 0);
+}
+
+int usermode_page_fault(uintptr_t error) {
+    if (!running || !running->vm || (error & 8u) || ((error & 1u) && !(error & 2u))) return 0;
+    unsigned access = error & 2u ? PAGING_USER_WRITE : 0u;
+    if (error & 16u) access |= PAGING_USER_EXEC;
+    return user_vm_prepare(running->vm, paging_fault_address(), 1u, access);
 }
 
 static int copy_arg(char* dst, const char* src, uint32_t cap, int user) {
@@ -382,8 +412,9 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     char env[USERMODE_ENV_MAX][USERMODE_STRING_MAX];
     char* av[USERMODE_ARG_MAX + 1u], *ev[USERMODE_ENV_MAX + 1u];
     uint32_t i, ac = 0u, ec = 0u;
-    uintptr_t pmin, pmax, smin, stop, sp;
+    uintptr_t pmin = 0, pmax = 0, smin, stop, sp = 0;
     sprg_image_t image;
+    uint32_t node;
     process_t* parent = process_core_current();
     process_t* child;
     task_t* t = 0;
@@ -434,37 +465,58 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     }
     if (replace) { zero_bytes(&replacement, sizeof(replacement)); t = &replacement; }
     if (!t) { rc = -POSIX_ENOSPC; goto done; }
-    rc = sprg_validate_file(path_copy, SPRG_ARCH_X86_64, &image);
+    rc = sprg_core_open_image(path_copy, SPRG_ARCH_X86_64, &image, &node);
     if (rc != SPRG_OK) { rc = sprg_error_to_posix(rc); goto done; }
-    if (image_fits_slot(&image, USERMODE_I386_PROGRAM_MIN, USERMODE_I386_PROGRAM_MAX)) {
-        pmin = USERMODE_I386_PROGRAM_MIN; pmax = USERMODE_I386_PROGRAM_MAX;
-        smin = USERMODE_I386_STACK_MIN; stop = USERMODE_I386_STACK_TOP;
-    } else if (image_fits_slot(&image, USERMODE_I386_SHELL_PROGRAM_MIN, USERMODE_I386_SHELL_PROGRAM_MAX)) {
-        pmin = USERMODE_I386_SHELL_PROGRAM_MIN; pmax = USERMODE_I386_SHELL_PROGRAM_MAX;
-        smin = USERMODE_I386_SHELL_STACK_MIN; stop = USERMODE_I386_SHELL_STACK_TOP;
-    } else { rc = -POSIX_ENOEXEC; goto done; }
-    t->backing = (uintptr_t)mm_core_alloc_pages(TASK_USER_SIZE / 4096u);
-    if (!replace) t->stack = (uintptr_t)mm_core_alloc_pages(USERMODE_KERNEL_STACK_SIZE / 4096u);
-    if (!t->backing || (!replace && !t->stack)) { rc = -POSIX_ENOSPC; goto done; }
-    zero_bytes((void*)t->backing, TASK_USER_SIZE);
-    if (!replace) zero_bytes((void*)t->stack, USERMODE_KERNEL_STACK_SIZE);
-    paging_task_map(task_memory(t));
-    /* Kernel loading uses a read-only ISO or RAMFS on x86-64; no yields
-       are allowed while the parent process's user mapping is replaced. */
-    rc = sprg_load_file(path_copy, SPRG_ARCH_X86_64, pmin, pmax, &image);
-    if (rc != SPRG_OK) rc = sprg_error_to_posix(rc);
-    else rc = build_initial_stack(smin, stop, path_copy, av, ev, &sp);
-    paging_task_map(task_memory(running));
+    if (image.version == SPRG_VERSION_V2) {
+        if (!image_fits_slot(&image, USER_VM_BASE, USER_VM_IMAGE_END)) {
+            sprg_core_close_image(node);
+            rc = -POSIX_ENOEXEC;
+            goto done;
+        }
+        t->vm = user_vm_create(&image, node);
+        if (!t->vm || !user_vm_prepare(t->vm, USER_VM_STACK_TOP - 4096u,
+                                       4096u, PAGING_USER_WRITE)) {
+            rc = -POSIX_ENOSPC;
+            goto done;
+        }
+        smin = USER_VM_STACK_TOP - 4096u;
+        stop = USER_VM_STACK_TOP;
+    } else {
+        sprg_core_close_image(node);
+        if (image_fits_slot(&image, USERMODE_I386_PROGRAM_MIN, USERMODE_I386_PROGRAM_MAX)) {
+            pmin = USERMODE_I386_PROGRAM_MIN; pmax = USERMODE_I386_PROGRAM_MAX;
+            smin = USERMODE_I386_STACK_MIN; stop = USERMODE_I386_STACK_TOP;
+        } else if (image_fits_slot(&image, USERMODE_I386_SHELL_PROGRAM_MIN, USERMODE_I386_SHELL_PROGRAM_MAX)) {
+            pmin = USERMODE_I386_SHELL_PROGRAM_MIN; pmax = USERMODE_I386_SHELL_PROGRAM_MAX;
+            smin = USERMODE_I386_SHELL_STACK_MIN; stop = USERMODE_I386_SHELL_STACK_TOP;
+        } else { rc = -POSIX_ENOEXEC; goto done; }
+        t->backing = (uintptr_t)mm_core_alloc_pages(TASK_USER_SIZE / 4096u);
+        if (!t->backing) { rc = -POSIX_ENOSPC; goto done; }
+        zero_bytes((void*)t->backing, TASK_USER_SIZE);
+    }
+    if (!replace) {
+        t->stack = (uintptr_t)mm_core_alloc_pages(USERMODE_KERNEL_STACK_SIZE / 4096u);
+        if (!t->stack) { rc = -POSIX_ENOSPC; goto done; }
+        zero_bytes((void*)t->stack, USERMODE_KERNEL_STACK_SIZE);
+    }
+    task_select_memory(t);
+    rc = 0;
+    if (!t->vm) {
+        rc = sprg_load_file(path_copy, SPRG_ARCH_X86_64, pmin, pmax, &image);
+        if (rc != SPRG_OK) rc = sprg_error_to_posix(rc);
+    }
+    if (!rc) rc = build_initial_stack(smin, stop, path_copy, av, ev, &sp);
+    task_select_memory(running);
     if (rc < 0) goto done;
     if (replace) {
-        uintptr_t old = running->backing;
+        task_release_memory(running);
         running->backing = t->backing;
-        parent->address_space = t->backing;
+        running->vm = t->vm;
+        parent->address_space = task_memory(running);
         parent->user_sp = sp;
         process_core_record_exec_image(parent, path_copy, image.arch, image.entry,
                                        image.segment_count, image.file_size);
-        paging_task_map(task_memory(running));
-        mm_core_free_pages((void*)old, TASK_USER_SIZE / 4096u);
+        task_select_memory(running);
         copy_bytes(running->fx, g_initial_fx, sizeof(running->fx));
         __asm__ volatile ("fxrstor64 (%0)" : : "r"(running->fx) : "memory");
         usermode_x64_enter(parent->entry_ip, parent->user_sp);
@@ -513,7 +565,7 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     rc = (int)child->pid;
 done:
     if (rc < 0 && t && !t->proc) {
-        if (t->backing) mm_core_free_pages((void*)t->backing, TASK_USER_SIZE / 4096u);
+        task_release_memory(t);
         if (t->stack) mm_core_free_pages((void*)t->stack, USERMODE_KERNEL_STACK_SIZE / 4096u);
         zero_bytes(t, sizeof(*t));
     }

@@ -7,6 +7,7 @@ X64_LD       ?= $(shell command -v x86_64-elf-ld 2>/dev/null || command -v x86_6
 WITH_SMU ?= 1
 WITH_INIT ?= 1
 WITH_TESTS ?= 0
+FLOPPY_SWAP_KIB ?= 0
 PANIC_TEST ?= 0
 ifeq ($(PANIC_TEST),1)
 IMAGE_SUFFIX := -panic
@@ -28,7 +29,7 @@ I386_OUT_DIR := $(BUILD_OUT)/i386
 X64_OUT_DIR := $(BUILD_OUT)/x86_64
 FLP_OUT_DIR := $(BUILD_OUT)/i386-floppy
 
-CFLAGS_COMMON := -ffreestanding -fno-pic -fno-stack-protector -nostdlib -nostdinc -Wall -Wextra
+CFLAGS_COMMON := -ffreestanding -fno-pic -fno-stack-protector -nostdlib -nostdinc -Wall -Wextra -MMD -MP
 
 KERNEL_SRC := src/kernel
 KDIR_I386 := $(KERNEL_SRC)/arch/i386
@@ -37,6 +38,7 @@ KDIR_FLP  := $(KERNEL_SRC)/arch/i386-floppy
 COMMON_MODULE_DIR := $(KERNEL_SRC)/core
 PC_DRIVER_DIR := $(KERNEL_SRC)/drivers/pc
 PC_DRIVER_SRCS := $(wildcard $(PC_DRIVER_DIR)/*.c)
+FLP_PC_DRIVER_SRCS := $(filter-out $(PC_DRIVER_DIR)/vga_display.c $(PC_DRIVER_DIR)/vga_text.c,$(PC_DRIVER_SRCS))
 
 # x86 CPU/MMU implementation shared by PC i386, floppy and x86_64.
 X86_ARCH_DIR := $(KERNEL_SRC)/arch/x86
@@ -63,9 +65,12 @@ KERNEL32_SKRN  := $(I386_OUT_DIR)/kernel.skr
 KERNEL64_SKRN  := $(X64_OUT_DIR)/kernel.skr
 KERNELFLP_SKRN := $(FLP_OUT_DIR)/kernel.skr
 
-SMOD_DRIVERS := com1 cmos picpit vga ps2 fdc
+SMOD_DRIVERS := com1 cmos picpit vga ps2 fdc ata
+SMOD_I386_OBJS := $(addprefix $(BUILD_OBJ)/smod/i386/,$(addsuffix .o,$(SMOD_DRIVERS)))
+SMOD_X64_OBJS := $(addprefix $(BUILD_OBJ)/smod/x86_64/,$(addsuffix .o,$(SMOD_DRIVERS)))
 SMOD_I386_FILES := $(addprefix $(BUILD_OUT)/modules/i386/,$(addsuffix .mod,$(SMOD_DRIVERS)))
 SMOD_X64_FILES := $(addprefix $(BUILD_OUT)/modules/x86_64/,$(addsuffix .mod,$(SMOD_DRIVERS)))
+FLOPPY_EARLY_SMODS := $(addprefix $(BUILD_OUT)/modules/i386/,$(addsuffix .mod,com1 cmos picpit ps2 fdc))
 
 SLB_SOURCES := $(shell find src/boot/slb -type f)
 ISO32 := $(IMAGE_OUT_DIR)/system1-iso-32$(IMAGE_SUFFIX).iso
@@ -98,26 +103,29 @@ endef
 
 I386_MODULE_SRCS := $(call module_all_srcs,$(KDIR_I386)) $(PC_DRIVER_SRCS) $(X86_ARCH_SRCS)
 X64_MODULE_SRCS := $(call module_all_srcs,$(KDIR_X64)) $(PC_DRIVER_SRCS) $(X86_ARCH_SRCS)
-FLP_MODULE_SRCS := $(filter-out $(KDIR_FLP)/modules/usermode/usermode.c,$(call module_all_srcs,$(KDIR_FLP))) $(KDIR_I386)/modules/usermode/usermode.c $(PC_DRIVER_SRCS) $(X86_ARCH_SRCS)
+FLP_MODULE_SRCS := $(filter-out $(KDIR_FLP)/modules/usermode/usermode.c,$(call module_all_srcs,$(KDIR_FLP))) $(KDIR_I386)/modules/usermode/usermode.c $(FLP_PC_DRIVER_SRCS) $(X86_ARCH_SRCS)
 
 I386_MODULE_OBJS := $(patsubst %.c,$(BUILD_OBJ)/i386/%.o,$(I386_MODULE_SRCS))
 X64_MODULE_OBJS  := $(patsubst %.c,$(BUILD_OBJ)/x86_64/%.o,$(X64_MODULE_SRCS))
 FLP_MODULE_OBJS  := $(patsubst %.c,$(BUILD_OBJ)/i386-floppy/%.o,$(FLP_MODULE_SRCS))
+BOOT_OBJS := $(addprefix $(BUILD_OBJ)/, \
+	mb2_32.o entry_i386.o isr_i386.o usermode_i386.o kernel_i386.o \
+	mb2_64.o entry_x64.o isr_x64.o usermode_x64.o kernel_x64.o \
+	entry_floppy_i386.o isr_floppy_i386.o usermode_floppy_i386.o kernel_i386_floppy.o floppy_early_smod.o)
+COMPILE_OBJS := $(I386_MODULE_OBJS) $(X64_MODULE_OBJS) $(FLP_MODULE_OBJS) \
+	$(SMOD_I386_OBJS) $(SMOD_X64_OBJS) $(BOOT_OBJS)
 
 .PHONY: check-modularity smod-32 smod-64 smod-check all help user-programs modules-32 modules-64 modules-img-32 iso-32 iso-64 iso-x86_64 floppy-kernel32 img-32 run-32 run-64 run-x86_64 run-img-32 clean
 
 all: iso-32 iso-64 img-32
 
-$(BUILD_OBJ)/smod/i386/%.o: src/modules/pc/%.c include/smod.h | $(BUILD_OBJ)
+$(SMOD_I386_OBJS): $(BUILD_OBJ)/smod/i386/%.o: src/modules/pc/%.c | $(BUILD_OBJ)
 	mkdir -p $(dir $@)
 	$(I386_CC) $(CFLAGS_COMMON) -Iinclude -Isrc/kernel/core/interrupts -Isrc/kernel/core/input -Isrc/kernel/core/tty -Isrc/kernel/core/fs -Isrc/kernel/drivers/pc -m32 -O2 -fpie -ffunction-sections -fno-builtin -fno-asynchronous-unwind-tables -c $< -o $@
 
-$(BUILD_OBJ)/smod/x86_64/%.o: src/modules/pc/%.c include/smod.h | $(BUILD_OBJ)
+$(SMOD_X64_OBJS): $(BUILD_OBJ)/smod/x86_64/%.o: src/modules/pc/%.c | $(BUILD_OBJ)
 	mkdir -p $(dir $@)
 	$(X64_CC) $(CFLAGS_COMMON) -Iinclude -Isrc/kernel/core/interrupts -Isrc/kernel/core/input -Isrc/kernel/core/tty -Isrc/kernel/core/fs -Isrc/kernel/drivers/pc -m64 -mno-red-zone -mgeneral-regs-only -O2 -fpie -ffunction-sections -fno-builtin -fno-asynchronous-unwind-tables -c $< -o $@
-
-$(BUILD_OBJ)/smod/i386/fdc.o $(BUILD_OBJ)/smod/x86_64/fdc.o: src/kernel/drivers/pc/floppy_fdc.c
-$(BUILD_OBJ)/smod/i386/vga.o $(BUILD_OBJ)/smod/x86_64/vga.o: src/kernel/drivers/pc/vga_text.c src/kernel/drivers/pc/vga_text.h
 
 # GNU tools use ELF objects internally. Linked images are temporary and
 # removed even on failure; only native SMOD containers are artifacts.
@@ -231,7 +239,7 @@ $(BUILD_OBJ)/entry_floppy_i386.o: $(ENTRYFLP_SRC) | $(BUILD_OBJ)
 $(BUILD_OBJ)/isr_floppy_i386.o: $(ISRFLP_SRC) | $(BUILD_OBJ)
 	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -mno-sse -mno-mmx -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
-$(BUILD_OBJ)/floppy_early_smod.o: $(KDIR_FLP)/early_smod.S $(SMOD_I386_FILES) | $(BUILD_OBJ)
+$(BUILD_OBJ)/floppy_early_smod.o: $(KDIR_FLP)/early_smod.S $(FLOPPY_EARLY_SMODS) | $(BUILD_OBJ)
 	$(I386_CC) $(CFLAGS_COMMON) $(FLP_INCLUDES) -m32 -mno-sse -mno-mmx -Os -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -c $< -o $@
 
 $(BUILD_OBJ)/kernel_i386_floppy.o: $(KDIR_FLP)/kernel.c | $(BUILD_OBJ)
@@ -285,9 +293,9 @@ $(ISO64): user-programs $(SMOD_X64_FILES) $(KERNEL64_SKRN) tools/mkiso-x86_64.sh
 	chmod +x tools/mkiso-x86_64.sh
 	$(USERLAND_STAGE_ENV) SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkiso-x86_64.sh
 
-$(IMG32): user-programs $(SMOD_I386_FILES) $(KERNELFLP_SKRN) tools/mkimg-32.sh tools/stage-userland.sh src/boot/slb/platform/x86/bios/floppy/stage1.asm src/boot/slb/platform/x86/bios/floppy/stage2.asm $(SLB_SOURCES) rootfs/i386-floppy/boot/slb/slb.cfg | $(IMAGE_OUT_DIR)
+$(IMG32): user-programs $(SMOD_I386_FILES) $(KERNELFLP_SKRN) tools/mkimg-32.sh tools/mkswap.py tools/stage-userland.sh src/boot/slb/platform/x86/bios/floppy/stage1.asm src/boot/slb/platform/x86/bios/floppy/stage2.asm $(SLB_SOURCES) rootfs/i386-floppy/boot/slb/slb.cfg | $(IMAGE_OUT_DIR)
 	chmod +x tools/mkimg-32.sh
-	$(USERLAND_STAGE_ENV) SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkimg-32.sh
+	$(USERLAND_STAGE_ENV) FLOPPY_SWAP_KIB='$(FLOPPY_SWAP_KIB)' SMOD_MODULES='$(SMOD_DRIVERS)' ./tools/mkimg-32.sh
 
 iso-32: $(ISO32)
 
@@ -340,3 +348,6 @@ skrn-check: $(KERNEL32_SKRN) $(KERNEL64_SKRN) $(KERNELFLP_SKRN)
 native-check: skrn-check smod-check user-programs
 	$(MAKE) -C src/userland ARCH=i386 check
 	$(MAKE) -C src/userland ARCH=x86_64 check
+
+$(COMPILE_OBJS): Makefile
+-include $(COMPILE_OBJS:.o=.d)

@@ -11,6 +11,7 @@ typedef struct fs_node fs_node_t;
 struct fs_node {
     uint8_t used;
     uint8_t type;
+    uint16_t exec_pins;
     char name[FS_NAME_CAP];
     fs_node_t* parent;
     fs_node_t* children[FS_MAX_CHILDREN];
@@ -758,6 +759,7 @@ int ramfs_core_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
     }
 
     if ((flags & FS_O_TRUNC) != 0u) {
+        if (node->exec_pins) return FS_ERR_ACCESS;
         if ((flags & FS_O_WRONLY) == 0u) {
             return FS_ERR_INVALID;
         }
@@ -825,6 +827,7 @@ int ramfs_core_write(uint32_t node_id, uint32_t offset, const char* buffer, uint
     if (node->type != FS_NODE_FILE) {
         return FS_ERR_NOT_DIR;
     }
+    if (node->exec_pins) return FS_ERR_ACCESS;
 
     if (offset > RAMFS_DATA_SLOT_SIZE || size > (RAMFS_DATA_SLOT_SIZE - offset)) {
         return FS_ERR_NO_SPACE;
@@ -877,6 +880,19 @@ int ramfs_core_close(uint32_t node_id) {
     return (fs_node_from_id(node_id) == 0) ? FS_ERR_INVALID : FS_OK;
 }
 
+int ramfs_core_pin_exec(uint32_t node_id) {
+    fs_node_t* node = fs_node_from_id(node_id);
+
+    if (!node || node->type != FS_NODE_FILE || node->exec_pins == 0xffffu) return FS_ERR_INVALID;
+    ++node->exec_pins;
+    return FS_OK;
+}
+
+void ramfs_core_unpin_exec(uint32_t node_id) {
+    fs_node_t* node = fs_node_from_id(node_id);
+    if (node && node->exec_pins) --node->exec_pins;
+}
+
 static int ramfs_fill_stat(fs_node_t* node, fs_stat_t* out_stat) {
     if (node == 0 || out_stat == 0) {
         return FS_ERR_INVALID;
@@ -925,6 +941,7 @@ int ramfs_core_unlink(const char* path) {
     if (node == g_root || node->type == FS_NODE_DIR) {
         return FS_ERR_IS_DIR;
     }
+    if (node->exec_pins) return FS_ERR_ACCESS;
 
     parent = node->parent;
     if (parent == 0 || parent->type != FS_NODE_DIR) {

@@ -5,6 +5,7 @@
 #include "module.h"
 #include "klog.h"
 #include "block_core.h"
+#include "swap_storage_core.h"
 
 typedef struct {
     char name[FS_NAME_CAP];
@@ -169,11 +170,13 @@ static int rtc_read(void* ctx, uint32_t off, char* out, uint32_t cap, uint32_t* 
     while (*got < cap && off < 20u) out[(*got)++] = stamp[off++];
     return FS_OK;
 }
+static uint32_t disk_visible_sectors;
+
 static int disk_size(void* ctx, uint32_t* size) {
     block_device_t* d = (block_device_t*)ctx;
-    if (!d || d->sector_size != 512u || d->sector_count > 0xffffffffu / 512u)
+    if (!d || d->sector_size != 512u || disk_visible_sectors > 0xffffffffu / 512u)
         return FS_ERR_INVALID;
-    *size = d->sector_count * 512u; return FS_OK;
+    *size = disk_visible_sectors * 512u; return FS_OK;
 }
 static int disk_read(void* ctx, uint32_t off, char* out, uint32_t cap, uint32_t* got) {
     block_device_t* d = (block_device_t*)ctx;
@@ -222,7 +225,8 @@ void devfs_init(void) {
     if (input) (void)devfs_register("kbd0", DEVFS_CHAR, 0u, &keyboard_ops, 0);
     if (smod_rtc_read(&t) == 0) (void)devfs_register("rtc0", DEVFS_CHAR, 0u, &rtc_ops, 0);
     /* Mounted boot media: raw reads only, to avoid corrupting its filesystem. */
-    if (d && d->read && d->sector_size == 512u && d->sector_count &&
-        d->sector_count <= 0xffffffffu / 512u)
+    disk_visible_sectors = swap_storage_visible_sectors(d);
+    if (d && d->read && d->sector_size == 512u && disk_visible_sectors &&
+        disk_visible_sectors <= 0xffffffffu / 512u)
         (void)devfs_register(d->write ? "fd0" : "ram0", DEVFS_BLOCK, 0u, &disk_ops, d);
 }

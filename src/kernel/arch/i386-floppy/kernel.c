@@ -24,7 +24,6 @@ void kmain_floppy_i386(uint32_t magic, uint32_t boot_info_ptr) {
         panic("Paging_init failed");
     }
     (void)smod_boot_early_init(magic, boot_info_ptr);
-    /* SMOD display activation initializes VGA; do not clear its boot log. */
     klog_info("paging", "Initialized");
 
     if (mm_init(magic, boot_info_ptr) != 0) {
@@ -37,10 +36,12 @@ void kmain_floppy_i386(uint32_t magic, uint32_t boot_info_ptr) {
     if (fs_core_init_ramfs() != FS_OK) panic("RAMFS initialization failed");
     {
         int rc = fs_core_mount_boot_media();
-        if (rc == FS_OK) klog_info("boot", "Physical filesystem mounted as root");
+        if (rc == FS_OK) {
+            (void)smod_boot_load_all(magic);
+            klog_info("boot", "Physical filesystem mounted as root");
+        }
         else klog_info("boot", "RAM-only mode");
     }
-    (void)smod_boot_load_all(magic);
 
     if (usermode_init() != 0) {
         panic("Usermode_init failed");

@@ -315,3 +315,174 @@ void paging_task_map(uintptr_t backing) {
     load_cr3_ptr((uintptr_t)&g_pd[0]);
 }
 #endif
+
+/* Private user tables retain supervisor identity mappings for kernel access
+ * to page tables and physical frames. */
+#include "mm_core.h"
+
+#if defined(__x86_64__)
+typedef uint64_t space_pte_t;
+#define SPACE_ENTRIES 512u
+#define SPACE_SHIFT 21u
+static uint8_t space_nx;
+#else
+typedef uint32_t space_pte_t;
+#define SPACE_ENTRIES 1024u
+#define SPACE_SHIFT 22u
+#endif
+
+static paging_space_t active_space;
+
+static space_pte_t* space_table(space_pte_t entry) {
+    return (space_pte_t*)(uintptr_t)(entry & 0xfffff000u);
+}
+
+static space_pte_t* space_alloc_table(void) {
+    space_pte_t* table = mm_core_alloc_page();
+    uint32_t i;
+    if (table) for (i = 0u; i < SPACE_ENTRIES; ++i) table[i] = 0u;
+    return table;
+}
+
+static space_pte_t* space_dirs(paging_space_t space, uintptr_t addr, int create) {
+    space_pte_t* root = (space_pte_t*)space;
+#if defined(__x86_64__)
+    space_pte_t* pdpt = space_table(root[0]);
+    unsigned region = (unsigned)(addr >> 30);
+    space_pte_t* dirs = space_table(pdpt[region]);
+    if (!dirs && create) {
+        dirs = space_alloc_table();
+        if (dirs) pdpt[region] = (uintptr_t)dirs | 7u;
+    }
+    return dirs;
+#else
+    (void)addr; (void)create;
+    return root;
+#endif
+}
+
+paging_space_t paging_space_create(void) {
+    space_pte_t* dirs = space_alloc_table();
+    space_pte_t* low;
+    uint32_t i;
+    if (!dirs) return 0u;
+    low = space_alloc_table();
+    if (!low) { mm_core_free_page(dirs); return 0u; }
+    for (i = 0u; i < SPACE_ENTRIES; ++i) {
+        dirs[i] = g_pd[i];
+        low[i] = (i * PAGE_SIZE) | 3u;
+    }
+    dirs[0] = (uintptr_t)low | 7u;
+#if defined(__x86_64__)
+    {
+        space_pte_t* pdpt = space_alloc_table();
+        space_pte_t* pml4 = space_alloc_table();
+        uint32_t a, b, c, d;
+        if (!pdpt || !pml4) {
+            if (pdpt) mm_core_free_page(pdpt);
+            if (pml4) mm_core_free_page(pml4);
+            mm_core_free_page(low);
+            mm_core_free_page(dirs);
+            return 0u;
+        }
+        pdpt[0] = (uintptr_t)dirs | 7u;
+        pml4[0] = (uintptr_t)pdpt | 7u;
+        if (!space_nx) {
+            __asm__ volatile ("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000000u));
+            if (a >= 0x80000001u) {
+                __asm__ volatile ("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000001u));
+                if (d & (1u << 20)) {
+                    __asm__ volatile ("rdmsr" : "=a"(a), "=d"(d) : "c"(0xc0000080u));
+                    a |= 1u << 11;
+                    __asm__ volatile ("wrmsr" : : "a"(a), "d"(d), "c"(0xc0000080u));
+                    space_nx = 1u;
+                }
+            }
+        }
+        return (paging_space_t)pml4;
+    }
+#else
+    return (paging_space_t)dirs;
+#endif
+}
+
+void paging_space_select(paging_space_t space) {
+    if (active_space == space) return;
+    active_space = space;
+#if defined(__x86_64__)
+    load_cr3_ptr(space ? space : (uintptr_t)g_pml4);
+#else
+    load_cr3_ptr(space ? space : (uintptr_t)g_pd);
+#endif
+}
+
+static space_pte_t* space_entry(paging_space_t space, uintptr_t addr, int create) {
+    unsigned index = (unsigned)(addr >> SPACE_SHIFT) & (SPACE_ENTRIES - 1u);
+    space_pte_t* dirs;
+    space_pte_t* table;
+    if (!space || !((addr >= 0x60000u && addr < 0x9f000u) ||
+                    (addr >= 0x40000000u && addr < 0xc0000000u))) return 0;
+    dirs = space_dirs(space, addr, create);
+    if (!dirs) return 0;
+    table = space_table(dirs[index]);
+    if (!table && create) {
+        table = space_alloc_table();
+        if (table) dirs[index] = (uintptr_t)table | 7u;
+    }
+    return table ? &table[(addr / PAGE_SIZE) & (SPACE_ENTRIES - 1u)] : 0;
+}
+
+static void space_flush(paging_space_t space, uintptr_t addr) {
+    if (space == active_space)
+        __asm__ volatile ("invlpg (%0)" : : "r"(addr) : "memory");
+}
+
+int paging_space_map(paging_space_t space, uintptr_t addr, uintptr_t phys, unsigned flags) {
+    space_pte_t* entry = space_entry(space, addr, 1);
+    space_pte_t value = phys | 5u;
+    if (!entry) return -1;
+    if (flags & PAGING_USER_WRITE) value |= 2u;
+#if defined(__x86_64__)
+    if (space_nx && !(flags & PAGING_USER_EXEC)) value |= (uint64_t)1u << 63u;
+#endif
+    *entry = value;
+    space_flush(space, addr);
+    return 0;
+}
+
+void paging_space_unmap(paging_space_t space, uintptr_t addr) {
+    space_pte_t* entry = space_entry(space, addr, 0);
+    if (!entry) return;
+    *entry = 0u;
+    space_flush(space, addr);
+}
+
+void paging_space_destroy(paging_space_t space) {
+    space_pte_t* dirs;
+    uint32_t i;
+    if (!space) return;
+    if (space == active_space) paging_space_select(0u);
+    dirs = space_dirs(space, 0u, 0);
+    for (i = 0u; i < SPACE_ENTRIES; ++i)
+        if (dirs[i] && space_table(dirs[i]) != space_table(g_pd[i])) mm_core_free_page(space_table(dirs[i]));
+#if defined(__x86_64__)
+    {
+        space_pte_t* pdpt = space_table(((space_pte_t*)space)[0]);
+        uint32_t region;
+        for (region = 1u; region <= 2u; ++region) {
+            space_pte_t* extra = space_table(pdpt[region]);
+            if (!extra) continue;
+            for (i = 0u; i < SPACE_ENTRIES; ++i)
+                if (extra[i]) mm_core_free_page(space_table(extra[i]));
+            mm_core_free_page(extra);
+        }
+        mm_core_free_page(pdpt);
+        mm_core_free_page((void*)space);
+    }
+#endif
+    mm_core_free_page(dirs);
+}
+
+uintptr_t paging_fault_address(void) {
+    return read_cr2_addr();
+}

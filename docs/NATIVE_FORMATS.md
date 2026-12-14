@@ -1,14 +1,35 @@
 # System Native Binaries and Module Migration
 
-Status: **SMOD v1 executable modules and SPRG v1 programs are implemented**. The following phase notes describe historical development; current module behavior is documented in [SMOD](SMOD.md).
+The following phase notes describe historical development. Current module behavior is documented in [SMOD](SMOD.md).
 
 ## Native formats
 
 - **SKRN**: System Kernel, `kernel.skr` (implemented native flat image; see [SKRN](SKRN.md)).
 - **SMOD**: loadable kernel module, `.mod` (implemented self-contained executable format; general relocation support remains planned).
-- **SPRG**: userspace program, `.prg` (existing custom format, unchanged).
+- **SPRG**: userspace program, `.prg`. The loader accepts v1 and v2 headers.
 
 System/1 does not load ELF executables. GCC/binutils may use ELF objects and temporary link output on the build host; distributed kernels, modules and programs use only native formats.
+
+## SPRG v2 executable layout
+
+The 40-byte little-endian header contains the four-byte `SPRG` magic, the
+32-bit version (2), architecture (1 for i386 or 2 for x86-64) and flags (zero),
+the 64-bit entry address and segment table offset, then the 32-bit segment
+count and reserved field (zero).
+
+A 48-byte segment record contains a 32-bit type (1 for loadable) and
+32-bit permissions (read = 1, write = 2, execute = 4), followed by five
+64-bit fields in this order: file offset, virtual address, file size,
+memory size and virtual alignment. Virtual addresses align to at least
+4 KiB. File data can be packed immediately after the headers. The linker
+emits separate executable and writable segments and the loader zeroes
+bytes between a segment's file size and memory size.
+
+The v2 format has no 64 KiB file-size limit. Current filesystem backends
+expose 32-bit file sizes and offsets, and process address limits are
+independent of the format fields. Use `make -C src/userland SPRG_VERSION=2`
+to build v2 user programs. See [SPRG v2 and swap follow-up](SPRG_V2_TODO.md)
+for the current runtime behavior and remaining work.
 
 ## Historical module boundary, phase 1
 

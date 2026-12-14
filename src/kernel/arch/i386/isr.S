@@ -4,6 +4,7 @@
 .extern interrupts_dispatch
 .extern usermode_timer_tick
 .extern usermode_fault
+.extern usermode_page_fault
 
 .macro ISR_NOERR n
 .global isr\n
@@ -37,6 +38,15 @@ isr_common:
     jae 1f
     testb $3,60(%esp)
     jz 1f
+    cmpl $14,%eax
+    jne 3f
+    pushl 52(%esp)
+    call usermode_page_fault
+    addl $4,%esp
+    testl %eax,%eax
+    jnz 2f
+    movl 48(%esp),%eax
+3:
     pushl %eax
     call usermode_fault
 1:

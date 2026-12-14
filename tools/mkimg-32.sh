@@ -26,6 +26,18 @@ PERL_BIN="${PERL:-perl}"
 STAGE2_LBA=1
 RESERVED_SECTORS=80
 MAX_STAGE2_SECTORS=65 # 0x7e00..0xffff, never overlap the SKRN at 0x10000
+FLOPPY_SECTORS=2880
+FAT_MIN_SECTORS=$((RESERVED_SECTORS + 14 + 2 + 1)) # Root directory, FAT copies and one data sector.
+SWAP_KIB="${FLOPPY_SWAP_KIB:-0}"
+if [[ ! "$SWAP_KIB" =~ ^[0-9]{1,4}$ ]]; then
+  echo "FLOPPY_SWAP_KIB must be a nonnegative multiple of 4" >&2
+  exit 1
+fi
+SWAP_KIB=$((10#$SWAP_KIB))
+if (( SWAP_KIB % 4 != 0 || SWAP_KIB * 2 + 2 + FAT_MIN_SECTORS > FLOPPY_SECTORS )); then
+  echo "FLOPPY_SWAP_KIB must be a multiple of 4 that leaves room for the FAT12 volume" >&2
+  exit 1
+fi
 
 if [[ ! -f "$KERNEL_SKRN" ]]; then
   echo "Missing $KERNEL_SKRN"
@@ -63,6 +75,25 @@ fi
 
 python3 "$ROOT_DIR/tools/mkskrn.py" check --profile i386-floppy "$KERNEL_SKRN"
 
+IMAGE_TMP="$(mktemp "${IMG}.XXXXXX")"
+trap 'rm -f -- "$IMAGE_TMP"' EXIT
+
+# Reserve sector 0 and the next 79 sectors for the bootloader. When swap
+# is enabled, format the FAT volume short of the end of the physical disk.
+FAT_SECTORS=$FLOPPY_SECTORS
+if (( SWAP_KIB == 0 )); then
+  truncate -s $((FAT_SECTORS * 512)) "$IMAGE_TMP"
+  "$MKFS_FAT_BIN" -F 12 -R "$RESERVED_SECTORS" -n SYSTEM1 "$IMAGE_TMP"
+else
+  # Reserve a header and one padding sector in addition to the swap pages.
+  FAT_SECTORS=$((FLOPPY_SECTORS - SWAP_KIB * 2 - 2))
+  truncate -s $((FAT_SECTORS * 512)) "$IMAGE_TMP"
+  "$MKFS_FAT_BIN" -a -F 12 -S 512 -s 1 -f 2 -r 224 -M 0xf0 -g 2/18 \
+    -R "$RESERVED_SECTORS" -n SYSTEM1 "$IMAGE_TMP"
+  # The native boot code uses the formatter's BPB, including its FAT and volume sizes.
+  "$DD_BIN" if="$IMAGE_TMP" of="$STAGE1" bs=1 skip=11 seek=11 count=25 conv=notrunc status=none
+fi
+
 cp -a "$ROOTFS_SRC_DIR" "$ROOTFS_BUILD_DIR"
 # Preserve credentials and hostname on ordinary image rebuilds. A clean
 # removes the old image, intentionally starting a new installation.
@@ -87,10 +118,20 @@ if [[ -d "$ROOTFS_BUILD_DIR/boot" ]]; then
   cp "$STAGE2" "$ROOTFS_BUILD_DIR/boot/STAGE2.BIN"
 fi
 
-truncate -s 1474560 "$IMG"
-# Reserve the first 80 sectors for stage1 + stage2. FAT12 starts after this
-# area, so normal filesystem allocation can never overwrite the bootloader.
-"$MKFS_FAT_BIN" -F 12 -R "$RESERVED_SECTORS" -n SYSTEM1 "$IMG"
+"$PERL_BIN" -e '
+  use strict;
+  use warnings;
+  my ($src, $dst, $offset) = @ARGV;
+  open my $in, q{<}, $src or die "open src: $!";
+  open my $out, q{+<}, $dst or die "open dst: $!";
+  binmode $in;
+  binmode $out;
+  seek $out, $offset, 0 or die "seek: $!";
+  my $buf;
+  while (read($in, $buf, 65536)) {
+    print {$out} $buf or die "write: $!";
+  }
+' "$STAGE1" "$IMAGE_TMP" 0
 
 "$PERL_BIN" -e '
   use strict;
@@ -105,49 +146,79 @@ truncate -s 1474560 "$IMG"
   while (read($in, $buf, 65536)) {
     print {$out} $buf or die "write: $!";
   }
-' "$STAGE1" "$IMG" 0
-
-"$PERL_BIN" -e '
-  use strict;
-  use warnings;
-  my ($src, $dst, $offset) = @ARGV;
-  open my $in, q{<}, $src or die "open src: $!";
-  open my $out, q{+<}, $dst or die "open dst: $!";
-  binmode $in;
-  binmode $out;
-  seek $out, $offset, 0 or die "seek: $!";
-  my $buf;
-  while (read($in, $buf, 65536)) {
-    print {$out} $buf or die "write: $!";
-  }
-' "$STAGE2" "$IMG" $(( STAGE2_LBA * 512 ))
+' "$STAGE2" "$IMAGE_TMP" $(( STAGE2_LBA * 512 ))
 
 shopt -s nullglob dotglob
 ROOTFS_ITEMS=("$ROOTFS_BUILD_DIR"/*)
+filesystem_free_bytes() {
+  LC_ALL=C "$MDIR_BIN" -i "$1" :: | awk '/bytes free/ {gsub(/[^0-9]/, ""); print; exit}'
+}
+
+# On overflow, stage the same files on a larger scratch FAT12 volume to
+# measure the exact allocated file and subdirectory space in 512-byte clusters.
+report_swap_shortfall() (
+  local available="$1" scratch before after required
+  scratch="$(mktemp)"
+  trap 'rm -f -- "$scratch"' EXIT
+  truncate -s $((4000 * 512)) "$scratch"
+  "$MKFS_FAT_BIN" -a -F 12 -S 512 -s 1 -f 2 -r 224 -M 0xf0 -g 2/18 \
+    -R "$RESERVED_SECTORS" -n SYSTEM1 "$scratch" >/dev/null
+  before="$(filesystem_free_bytes "$scratch")"
+  if "$MCOPY_BIN" -i "$scratch" -s "${ROOTFS_ITEMS[@]}" :: 2>/dev/null; then
+    after="$(filesystem_free_bytes "$scratch")"
+    if [[ -n "$available" && -n "$before" && -n "$after" ]]; then
+      required=$((before - after))
+      if (( required > available )); then
+        echo "FAT12 contents need $((required - available)) more bytes with this swap reservation." >&2
+      fi
+    fi
+  fi
+)
+
 if (( ${#ROOTFS_ITEMS[@]} > 0 )); then
-  "$MCOPY_BIN" -i "$IMG" -s "${ROOTFS_ITEMS[@]}" ::
+  AVAILABLE_BYTES=""
+  if (( SWAP_KIB != 0 )); then AVAILABLE_BYTES="$(filesystem_free_bytes "$IMAGE_TMP")"; fi
+  if ! "$MCOPY_BIN" -i "$IMAGE_TMP" -s "${ROOTFS_ITEMS[@]}" ::; then
+    echo "Root files do not fit or cannot be copied (FAT12 partition: $((FAT_SECTORS * 512)) bytes, swap payload: $((SWAP_KIB * 1024)) bytes)." >&2
+    if (( SWAP_KIB != 0 )); then report_swap_shortfall "$AVAILABLE_BYTES"; fi
+    LC_ALL=C "$MDIR_BIN" -i "$IMAGE_TMP" :: | tail -n 4 >&2
+    exit 1
+  fi
 fi
 shopt -u nullglob dotglob
 
+if (( SWAP_KIB != 0 )); then
+  python3 "$ROOT_DIR/tools/mkswap.py" floppy "$IMAGE_TMP" "$SWAP_KIB"
+fi
+
 # Build-time sanity checks for the persistent filesystem layout.
-"$MDIR_BIN" -i "$IMG" ::/boot >/dev/null
-"$MDIR_BIN" -i "$IMG" ::/root >/dev/null
-"$MDIR_BIN" -i "$IMG" ::/boot/KERNEL.SKR >/dev/null
-"$MDIR_BIN" -i "$IMG" ::/boot/slb/slb.cfg >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/boot >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/root >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/boot/KERNEL.SKR >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/boot/slb/slb.cfg >/dev/null
 if [[ "${WITH_SMU:-1}" == 1 ]]; then
-"$MDIR_BIN" -i "$IMG" ::/bin/msh.prg >/dev/null
-"$MDIR_BIN" -i "$IMG" ::/bin/sh.prg >/dev/null
-"$MDIR_BIN" -i "$IMG" ::/bin/history.prg >/dev/null
-"$MDIR_BIN" -i "$IMG" ::/bin/adatext.prg >/dev/null
-"$MDIR_BIN" -i "$IMG" ::/bin/write.prg >/dev/null
-"$MDIR_BIN" -i "$IMG" ::/bin/clear.prg >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/bin/msh.prg >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/bin/sh.prg >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/bin/history.prg >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/bin/adatext.prg >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/bin/write.prg >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/bin/clear.prg >/dev/null
 fi
 if [[ "${WITH_INIT:-1}" == 1 ]]; then
-  "$MDIR_BIN" -i "$IMG" ::/sbin/init.prg >/dev/null
+  "$MDIR_BIN" -i "$IMAGE_TMP" ::/sbin/init.prg >/dev/null
 fi
-"$MDIR_BIN" -i "$IMG" ::/etc/kernel.cfg >/dev/null
-"$MDIR_BIN" -i "$IMG" ::/etc/msh.cfg >/dev/null
-"$MDIR_BIN" -i "$IMG" ::/etc/shells >/dev/null
-"$MDIR_BIN" -i "$IMG" ::/etc/motd >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/etc/kernel.cfg >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/etc/msh.cfg >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/etc/shells >/dev/null
+"$MDIR_BIN" -i "$IMAGE_TMP" ::/etc/motd >/dev/null
 
+echo "FAT12 partition: $((FAT_SECTORS * 512)) bytes, swap payload: $((SWAP_KIB * 1024)) bytes"
+LC_ALL=C "$MDIR_BIN" -i "$IMAGE_TMP" :: | tail -n 2
+if [[ -f "$IMG" ]]; then
+  chmod --reference="$IMG" "$IMAGE_TMP"
+else
+  IMAGE_UMASK="$(umask)"
+  chmod "$(printf '%o' "$((0666 & ~8#$IMAGE_UMASK))")" "$IMAGE_TMP"
+fi
+mv -f -- "$IMAGE_TMP" "$IMG"
 echo "Created $IMG"

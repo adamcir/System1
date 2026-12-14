@@ -8,6 +8,7 @@
 #include "input.h"
 #include "irq_chip.h"
 #include "floppy_controller.h"
+#include "block_core.h"
 
 #define SMOD_MAX_LOADED 16u
 #define SMOD_MAX_DIRECTORY_ENTRIES 24u
@@ -58,6 +59,30 @@ static system_irq_chip_ops_t loaded_irq_chip, pending_irq_chip;
 static system_floppy_controller_ops_t loaded_floppy, pending_floppy;
 static uint8_t has_display, has_input, has_irq_chip, has_floppy;
 static uint8_t pending_has_display, pending_has_input, pending_has_irq_chip, pending_has_floppy;
+static struct {
+    char name[BLOCK_DEVICE_NAME_CAP];
+    block_device_t device;
+} pending_blocks[BLOCK_DEVICE_CAP];
+static uint32_t pending_block_count;
+
+static int smod_register_block(const char* name, const block_device_t* device) {
+    uint32_t len = 0;
+    uint32_t i;
+    if (!smod_in_entry || !name || !device || !device->read ||
+        device->sector_size != 512u || !device->sector_count ||
+        block_core_device_count() + pending_block_count >= BLOCK_DEVICE_CAP)
+        return -1;
+    while (len < BLOCK_DEVICE_NAME_CAP && name[len]) ++len;
+    if (!len || len == BLOCK_DEVICE_NAME_CAP || block_core_find_device(name)) return -1;
+    for (i = 0; i < pending_block_count; ++i) {
+        uint32_t j = 0;
+        while (pending_blocks[i].name[j] && pending_blocks[i].name[j] == name[j]) ++j;
+        if (pending_blocks[i].name[j] == name[j]) return -1;
+    }
+    for (i = 0; i <= len; ++i) pending_blocks[pending_block_count].name[i] = name[i];
+    pending_blocks[pending_block_count++].device = *device;
+    return 0;
+}
 
 static int smod_register_display(const system_display_ops_t* ops) {
     if (!smod_in_entry || !ops || ops->abi != SYSTEM_DISPLAY_ABI ||
@@ -180,11 +205,11 @@ static void smod_report_ready(void) {
     klog_info("smod", "Module successfully called System Module API");
 }
 
-static const smod_api_v3_t smod_api = {
-    SMOD_API_VERSION, smod_report_ready, smod_register_uart, smod_register_rtc,
-    smod_register_display, smod_register_input, smod_register_irq_chip,
+#define SMOD_API_CALLBACKS smod_report_ready, smod_register_uart, smod_register_rtc, \
+    smod_register_display, smod_register_input, smod_register_irq_chip, \
     smod_register_floppy, smod_register_uart_rx
-};
+static const smod_api_v3_t smod_api = { SMOD_API_VERSION, SMOD_API_CALLBACKS, smod_register_block };
+static const smod_api_v3_t smod_api_v4 = { SMOD_API_PREVIOUS_VERSION, SMOD_API_CALLBACKS, 0 };
 
 /* One header validator for memory-resident and filesystem-backed SMOD. */
 static int smod_validate(const uint8_t* hdr, uint32_t bytes,
@@ -201,7 +226,8 @@ static int smod_validate(const uint8_t* hdr, uint32_t bytes,
     entry = smod_u32(hdr + 24u);
     if (hdr[0] != 'S' || hdr[1] != 'M' || hdr[2] != 'O' || hdr[3] != 'D' ||
         smod_u16(hdr + 4u) != SMOD_FORMAT_VERSION ||
-        smod_u16(hdr + 6u) != SMOD_API_VERSION ||
+        (smod_u16(hdr + 6u) != SMOD_API_VERSION &&
+         smod_u16(hdr + 6u) != SMOD_API_PREVIOUS_VERSION) ||
         smod_u16(hdr + 8u) != smod_machine_arch() ||
         smod_u16(hdr + 10u) != SMOD_FLAG_EXECUTABLE ||
         smod_u32(hdr + 12u) != SMOD_HEADER_SIZE ||
@@ -217,22 +243,25 @@ static int smod_validate(const uint8_t* hdr, uint32_t bytes,
 }
 
 /* Common module activation for both boot stages; registration is atomic. */
-static int smod_activate(void* image, uint32_t entry_offset,
+static int smod_activate(void* image, uint32_t entry_offset, uint16_t abi_version,
                          uint8_t from_arena, uint32_t aligned_size) {
     int rc;
+    uint32_t i;
     smod_entry_fn_t entry = (smod_entry_fn_t)((uint8_t*)image + entry_offset);
     pending_uart = 0; pending_uart_rx = 0;
     pending_rtc = 0;
     pending_has_display = pending_has_input = 0u;
     pending_has_irq_chip = pending_has_floppy = 0u;
+    pending_block_count = 0;
     smod_in_entry = 1u;
-    rc = entry(&smod_api);
+    rc = entry(abi_version == SMOD_API_VERSION ? &smod_api : &smod_api_v4);
     smod_in_entry = 0u;
     if (rc != 0) {
         pending_uart = 0; pending_uart_rx = 0;
         pending_rtc = 0;
         pending_has_display = pending_has_input = 0u;
         pending_has_irq_chip = pending_has_floppy = 0u;
+        pending_block_count = 0;
         return -1;
     }
     if (from_arena) smod_boot_used += aligned_size;
@@ -263,6 +292,9 @@ static int smod_activate(void* image, uint32_t entry_offset,
         has_floppy = 1u;
         (void)floppy_controller_register(&loaded_floppy);
     }
+    for (i = 0; i < pending_block_count; ++i)
+        (void)block_core_register_device(pending_blocks[i].name, &pending_blocks[i].device);
+    pending_block_count = 0;
     pending_has_display = pending_has_input = 0u;
     pending_has_irq_chip = pending_has_floppy = 0u;
     smod_images[smod_loaded_count++] = image;
@@ -305,7 +337,8 @@ int smod_core_preload(const uint8_t* file, uint32_t bytes, const char* name) {
     image = smod_boot_image + smod_boot_used;
     for (i = 0u; i < image_size; ++i) image[i] = file[SMOD_HEADER_SIZE + i];
     for (; i < memory_size; ++i) image[i] = 0u;
-    if (smod_activate(image, entry_offset, 1u, aligned_size) != 0) return -1;
+    if (smod_activate(image, entry_offset, smod_u16(file + 6u), 1u, aligned_size) != 0)
+        return -1;
     smod_store_name(smod_loaded_count - 1u, name);
     for (i = 0u; i + 1u < FS_NAME_CAP && name[i] != '\0'; ++i)
         smod_preloaded_names[smod_preloaded_count][i] = name[i];
@@ -373,7 +406,7 @@ static int smod_core_load_file(const char* path, uint32_t boot_magic) {
     }
     for (i = image_size; i < memory_size; ++i) ((uint8_t*)image)[i] = 0u;
 
-    rc = smod_activate(image, entry_offset, lowmem_arena, aligned_size);
+    rc = smod_activate(image, entry_offset, smod_u16(hdr + 6u), lowmem_arena, aligned_size);
     if (rc != 0 && !lowmem_arena) kfree(image);
     return rc;
 }

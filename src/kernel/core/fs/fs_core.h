@@ -103,6 +103,8 @@ int fs_core_size(uint32_t node_id, uint32_t* out_size);
 int fs_core_close(uint32_t node_id);
 int fs_core_stat(const char* path, fs_stat_t* out_stat);
 int fs_core_fstat(uint32_t node_id, fs_stat_t* out_stat);
+int fs_core_pin_exec(uint32_t node_id);
+void fs_core_unpin_exec(uint32_t node_id);
 int fs_core_unlink(const char* path);
 int fs_core_rmdir(const char* path);
 int fs_core_symlink(const char* target, const char* linkpath);

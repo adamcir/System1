@@ -11,6 +11,7 @@ int usermode_kill(uint32_t pid);
 int usermode_set_priority(uint32_t pid, uint32_t priority);
 void usermode_pause(void);
 void usermode_timer_tick(void);
+int usermode_user_span(uintptr_t addr, uintptr_t size, int write);
 void usermode_fault(uint32_t vector) __attribute__((noreturn));
 void usermode_exit(int status) __attribute__((noreturn));
 

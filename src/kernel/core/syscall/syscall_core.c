@@ -8,12 +8,14 @@
 #include "interrupts.h"
 #include "usermode.h"
 
-/* The current private SPRG window is the only user-accessible mapping.
- * Never dereference a caller-provided kernel address in a system call.
- */
 static int user_span(uintptr_t p, uintptr_t n) {
-    return p >= 0x60000u && n <= 0x3f000u && p <= 0x9f000u - n;
+    return usermode_user_span(p, n, 0);
 }
+
+static int user_output(uintptr_t p, uintptr_t n) {
+    return usermode_user_span(p, n, 1);
+}
+
 static int user_path(uintptr_t p) {
     uint32_t i;
     for (i = 0u; i < FS_PATH_CAP; ++i) {
@@ -32,27 +34,29 @@ static int user_password(uintptr_t p) {
 }
 static int user_args_valid(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2) {
     switch (nr) {
-        case SYS_READ: case SYS_WRITE:
+        case SYS_READ:
+            return user_output(a1, a2);
+        case SYS_WRITE:
             return user_span(a1, a2);
         case SYS_OPEN: case SYS_CHDIR: case SYS_MKDIR: case SYS_UNLINK:
         case SYS_RMDIR: case SYS_ACCESS:
             return user_path(a0);
         case SYS_STAT:
-            return user_path(a0) && user_span(a1, sizeof(fs_stat_t));
+            return user_path(a0) && user_output(a1, sizeof(fs_stat_t));
         case SYS_FSTAT:
-            return user_span(a1, sizeof(fs_stat_t));
+            return user_output(a1, sizeof(fs_stat_t));
         case SYS_GETCWD:
-            return user_span(a0, a1);
+            return user_output(a0, a1);
         case SYS_SYMLINK:
             return user_path(a0) && user_path(a1);
         case SYS_READLINK:
-            return user_path(a0) && user_span(a1, a2);
+            return user_path(a0) && user_output(a1, a2);
         case SYS_GETDENTS:
-            return user_path(a0) && user_span(a1,
+            return user_path(a0) && user_output(a1,
                 (a2 > 64u ? 64u : a2) * sizeof(system1_dirent_t));
         case SYS_NANOSLEEP:
             return user_span(a0, sizeof(posix_timespec_t)) &&
-                (!a1 || user_span(a1, sizeof(posix_timespec_t)));
+                (!a1 || user_output(a1, sizeof(posix_timespec_t)));
         case SYS_IOCTL:
             if (a1 == 0x5304u) {
                 struct line { const char* buffer; uint32_t len, cursor; };
@@ -75,11 +79,11 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
     if (!user_args_valid(nr, a0, a1, a2)) return -POSIX_EINVAL;
     if(nr==SYS_ADMDO_ALLOWED)return group_core_admdo_allowed();
     if(nr==SYS_GROUP_LIST){
-        if(!a1||a1>SYSTEM1_GROUP_CAP||!user_span(a0,a1*sizeof(system1_group_t)))return -POSIX_EINVAL;
+        if(!a1||a1>SYSTEM1_GROUP_CAP||!user_output(a0,a1*sizeof(system1_group_t)))return -POSIX_EINVAL;
         return group_core_list((system1_group_t*)(uintptr_t)a0,a1);
     }
     if(nr==SYS_GROUP_INFO){
-        if(!user_path(a0)||!user_span(a1,sizeof(system1_membership_t)))return -POSIX_EINVAL;
+        if(!user_path(a0)||!user_output(a1,sizeof(system1_membership_t)))return -POSIX_EINVAL;
         return group_core_info((const char*)(uintptr_t)a0,(system1_membership_t*)(uintptr_t)a1);
     }
     if(nr==SYS_GROUP_ADD)return user_path(a0)?group_core_add((const char*)(uintptr_t)a0):-POSIX_EINVAL;
@@ -92,7 +96,7 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
         if(process_core_current()->uid==SYSTEM1_UID_NONE)return -POSIX_EPERM;
         if(!user_path(a0))return -POSIX_EINVAL;
         if(nr==SYS_FILE_PERM){
-            if(!user_span(a1,sizeof(system1_file_perm_t)))return -POSIX_EINVAL;
+            if(!user_output(a1,sizeof(system1_file_perm_t)))return -POSIX_EINVAL;
             if(a2>1u)return -POSIX_EINVAL;
             rc=a2?fs_core_get_lperm((const char*)(uintptr_t)a0,(system1_file_perm_t*)(uintptr_t)a1):
                   fs_core_get_perm((const char*)(uintptr_t)a0,(system1_file_perm_t*)(uintptr_t)a1);
@@ -106,6 +110,7 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
         int rc;
         if(!user_path(a0)||!user_password(a2))return -POSIX_EINVAL;
         while(secret[n])++n;
+        if (!user_output(a2, n)) return -POSIX_EINVAL;
         if(process_core_current()->uid!=0u && posix_isatty(0)<=0)
             rc=-POSIX_ENOTTY;
         else rc=account_core_admin_auth(secret);
@@ -115,11 +120,11 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
                                    (char* const*)(uintptr_t)a1);
     }
     if (nr == SYS_USER_INFO) {
-        if (!user_span(a0, sizeof(system1_user_t))) return -POSIX_EINVAL;
+        if (!user_output(a0, sizeof(system1_user_t))) return -POSIX_EINVAL;
         return account_core_info((system1_user_t*)(uintptr_t)a0);
     }
     if (nr == SYS_USER_LIST) {
-        if (!a1 || a1 > SYSTEM1_USER_CAP || !user_span(a0, a1 * sizeof(system1_user_t)))
+        if (!a1 || a1 > SYSTEM1_USER_CAP || !user_output(a0, a1 * sizeof(system1_user_t)))
             return -POSIX_EINVAL;
         return account_core_list((system1_user_t*)(uintptr_t)a0, a1);
     }
@@ -143,7 +148,7 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
         return account_core_rename((const char*)(uintptr_t)a0,(const char*)(uintptr_t)a1);
     }
     if (nr == SYS_HOSTNAME_GET) {
-        if (!a1||a1>128u||!user_span(a0,a1)) return -POSIX_EINVAL;
+        if (!a1||a1>128u||!user_output(a0,a1)) return -POSIX_EINVAL;
         return account_core_hostname((char*)(uintptr_t)a0,a1);
     }
     if (process_core_current()->uid == SYSTEM1_UID_NONE &&
@@ -155,7 +160,7 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
     if (nr == SYS_TASK_LIST) {
         if (!a1 || a1 > SYSTEM1_TASK_CAP) return -POSIX_EINVAL;
         if (a1 > PROCESS_MAX) a1 = PROCESS_MAX;
-        if (a0 < 0x60000u || a0 > 0x9f000u - a1 * sizeof(system1_task_info_t))
+        if (!user_output(a0, a1 * sizeof(system1_task_info_t)))
             return -POSIX_EINVAL;
         return process_core_snapshot((system1_task_info_t*)(uintptr_t)a0, a1);
     }
@@ -294,7 +299,7 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
 
     if (nr == SYS_FORK) return usermode_fork();
     if (nr == SYS_WAITPID) {
-        if (a1 && !user_span(a1, sizeof(int))) return -POSIX_EINVAL;
+        if (a1 && !user_output(a1, sizeof(int))) return -POSIX_EINVAL;
         return usermode_waitpid((int)a0, (int*)(uintptr_t)a1, a2);
     }
     if (nr == SYS_INIT_SESSION) {

@@ -8,7 +8,8 @@ import re
 
 MAGIC = b"SMOD"
 FMT_VERSION = 1
-API_VERSION = 4
+API_VERSION = 5
+PREVIOUS_API_VERSION = 4
 ARCH = {"i386": 1, "x86_64": 2}
 HEADER = struct.Struct("<4sHHHHIIIII")
 LIMIT = 16384
@@ -18,7 +19,7 @@ def parse(data: bytes, arch: str | None = None) -> dict:
     if len(data) < HEADER.size:
         raise ValueError("truncated SMOD header")
     magic, version, abi, target, flags, offset, size, memory, entry, reserved = HEADER.unpack_from(data)
-    if magic != MAGIC or version != FMT_VERSION or abi != API_VERSION:
+    if magic != MAGIC or version != FMT_VERSION or abi not in (PREVIOUS_API_VERSION, API_VERSION):
         raise ValueError("invalid magic or version")
     if arch is not None and target != ARCH[arch]:
         raise ValueError("wrong architecture")

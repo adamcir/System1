@@ -8,7 +8,8 @@
 #define SPRG_MAGIC2 'R'
 #define SPRG_MAGIC3 'G'
 
-#define SPRG_VERSION 1u
+#define SPRG_VERSION_V1 1u
+#define SPRG_VERSION_V2 2u
 #define SPRG_ARCH_I386 1u
 #define SPRG_ARCH_X86_64 2u
 #define SPRG_PHDR_LOAD 1u
@@ -18,7 +19,6 @@
 #define SPRG_FLAG_X 0x4u
 
 #define SPRG_MAX_PHDRS 8u
-#define SPRG_MAX_FILE_SIZE 65536u
 
 #define SPRG_OK 0
 #define SPRG_ERR_INVALID -1
@@ -32,23 +32,29 @@
 
 typedef struct {
     uint32_t type;
-    uint32_t offset;
-    uint32_t vaddr;
-    uint32_t filesz;
-    uint32_t memsz;
+    uint64_t offset;
+    uint64_t vaddr;
+    uint64_t filesz;
+    uint64_t memsz;
     uint32_t flags;
-    uint32_t align;
+    uint64_t align;
     uint32_t reserved;
 } sprg_segment_t;
 
 typedef struct {
-    uint32_t entry;
+    uint64_t entry;
+    uint32_t version;
     uint32_t arch;
     uint32_t segment_count;
-    uint32_t file_size;
+    uint64_t file_size;
     sprg_segment_t segments[SPRG_MAX_PHDRS];
 } sprg_image_t;
 
+/* Retains one executable reference until sprg_core_close_image(). */
+int sprg_core_open_image(const char* path, uint32_t expected_arch,
+                         sprg_image_t* out_image, uint32_t* out_node);
+void sprg_core_close_image(uint32_t node);
+int sprg_core_read_image(uint32_t node, uint64_t offset, void* dest, uint32_t size);
 int sprg_core_validate_file(const char* path, uint32_t expected_arch, sprg_image_t* out_image);
 int sprg_core_load_file(const char* path, uint32_t expected_arch,
                         uintptr_t user_min, uintptr_t user_max,

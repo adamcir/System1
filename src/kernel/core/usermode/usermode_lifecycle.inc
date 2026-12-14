@@ -27,17 +27,23 @@ int usermode_fork(void) {
     for (i = 1; i < PROCESS_MAX; ++i)
         if (!tasks[i].proc) { t = &tasks[i]; break; }
     if (!t) goto done;
-    t->backing = (uintptr_t)mm_core_alloc_pages(TASK_USER_SIZE / 4096u);
+    if (running->vm) {
+        t->vm = user_vm_clone(running->vm);
+        if (!t->vm) goto done;
+    } else {
+        t->backing = (uintptr_t)mm_core_alloc_pages(TASK_USER_SIZE / 4096u);
+        if (!t->backing) goto done;
+        copy_bytes((void*)t->backing, (const void*)TASK_USER_BASE, TASK_USER_SIZE);
+    }
     t->stack = (uintptr_t)mm_core_alloc_pages(USERMODE_KERNEL_STACK_SIZE / 4096u);
-    if (!t->backing || !t->stack) goto done;
-    copy_bytes((void*)t->backing, (const void*)TASK_USER_BASE, TASK_USER_SIZE);
+    if (!t->stack) goto done;
     zero_bytes((void*)t->stack, USERMODE_KERNEL_STACK_SIZE);
     child = process_core_spawn_exec(parent->name, parent->image_arch,
                 parent->entry_ip, parent->image_segment_count,
                 parent->image_file_size, parent->user_sp);
     if (!child) goto done;
     process_core_select(parent);
-    child->address_space = t->backing;
+    child->address_space = task_memory(t);
     child->kernel_stack = t->stack + USERMODE_KERNEL_STACK_SIZE;
     child->state = PROCESS_STATE_RUNNABLE;
     child->logon = 0u;
@@ -53,7 +59,7 @@ int usermode_fork(void) {
     rc = (int)child->pid;
 done:
     if (rc < 0 && t && !t->proc) {
-        if (t->backing) mm_core_free_pages((void*)t->backing, TASK_USER_SIZE / 4096u);
+        task_release_memory(t);
         if (t->stack) mm_core_free_pages((void*)t->stack, USERMODE_KERNEL_STACK_SIZE / 4096u);
         zero_bytes(t, sizeof(*t));
     }
