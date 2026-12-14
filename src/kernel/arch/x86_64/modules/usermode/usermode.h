@@ -1,8 +1,15 @@
 #ifndef SYSTEM1_X86_64_USERMODE_H
 #define SYSTEM1_X86_64_USERMODE_H
 #include "types.h"
+#define SYSTEM1_SWAP_KERNEL
+#include "system1/swap.h"
+#undef SYSTEM1_SWAP_KERNEL
 
 int usermode_init(void);
+void usermode_syscall_begin(void);
+void usermode_syscall_end(void);
+int usermode_swap_control(unsigned operation, const char* source, const char* target);
+int usermode_swap_snapshot(system1_swap_info_t* out, unsigned cap);
 int usermode_exec(const char* path, char* const argv[], char* const envp[]);
 /* Kernel-only, called after account_core_admin_auth. */
 int usermode_admin_exec(const char* path, char* const argv[]);

@@ -28,6 +28,9 @@ jobs:
       - name: Validate native SKRN, SMOD and SPRG formats
         run: make native-check
 
+      - name: Verify swap storage and VM migration
+        run: make swap-check
+
       - name: Build boot images
         run: |
           make iso-32 WITH_TESTS=1

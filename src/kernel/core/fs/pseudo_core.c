@@ -6,8 +6,8 @@
  * File IDs have the top bit set and never alias physical filesystem IDs.
  */
 #define PROC_ID_BASE 0x100u
-#define PROC_COUNT 4u
-static const char* const proc_names[] = {"version", "uptime", "meminfo", "modules"};
+#define PROC_COUNT 5u
+static const char* const proc_names[] = {"version", "uptime", "meminfo", "modules", "swaps"};
 static const char dev_dir[] = "dev", proc_dir[] = "proc";
 
 static int same(const char* a, const char* b) {

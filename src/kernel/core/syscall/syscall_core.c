@@ -69,6 +69,24 @@ static int user_args_valid(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2) {
     }
 }
 
+/* Copy canonical device name while the syscall's VM is pinned. */
+static int swap_name(uintptr_t ptr, char out[SYSTEM1_SWAP_NAME_CAP]) {
+    const char* s = (const char*)ptr;
+    unsigned n = 0;
+    if (!user_path(ptr)) return 0;
+    if (s[0] == '/' && s[1] == 'd' && s[2] == 'e' && s[3] == 'v' && s[4] == '/') s += 5;
+    if (s[0] == 'f' && s[1] == 'd' && s[2] == '0' && !s[3]) s = "floppy";
+    while (*s) {
+        char ch = *s++;
+        if (n + 1u >= SYSTEM1_SWAP_NAME_CAP ||
+            !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_'))
+            return 0;
+        out[n++] = ch;
+    }
+    out[n] = 0;
+    return n != 0;
+}
+
 void syscall_core_init(void) {
     /* process_init() is performed once by bootstrap before syscall init. */
     posix_init();
@@ -156,6 +174,18 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
         nr != SYS_NANOSLEEP && nr != SYS_EXIT && nr != SYS_GETPID &&
         nr != SYS_GETPPID && nr != SYS_TASK_YIELD)
         return -POSIX_EPERM;
+    if (nr == SYS_SWAP_CONTROL) {
+        char source[SYSTEM1_SWAP_NAME_CAP], target[SYSTEM1_SWAP_NAME_CAP];
+        if (process_core_current()->uid != 0u) return -POSIX_EPERM;
+        if (!swap_name(a1, source)) return -POSIX_EINVAL;
+        if (a0 == SYSTEM1_SWAP_MOVE && !swap_name(a2, target)) return -POSIX_EINVAL;
+        return usermode_swap_control(a0, source, a0 == SYSTEM1_SWAP_MOVE ? target : 0);
+    }
+    if (nr == SYS_SWAP_LIST) {
+        if (!a1 || a1 > SYSTEM1_SWAP_CAP ||
+            !user_output(a0, a1 * sizeof(system1_swap_info_t))) return -POSIX_EINVAL;
+        return usermode_swap_snapshot((system1_swap_info_t*)(uintptr_t)a0, a1);
+    }
     if (nr == SYS_REBOOT && process_core_current()->uid != 0u) return -POSIX_EPERM;
     if (nr == SYS_TASK_LIST) {
         if (!a1 || a1 > SYSTEM1_TASK_CAP) return -POSIX_EINVAL;

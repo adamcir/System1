@@ -13,18 +13,12 @@ its own capacity. Non-PAE i386 has no hardware execute disable.
 
 The storage layer can identify prepared swap areas on the floppy and ATA.
 The swap manager can allocate, read, free and migrate slots when called by
-the kernel. The process pager currently keeps loaded pages in RAM until the
-process is reaped.
+the kernel. The process pager now reclaims reconstructible pages and swaps modified pages under allocation pressure. See [Swap](SWAP.md) for runtime control, limits and tests.
 
 ## Remaining work
 
-- Add page replacement under memory pressure. Track dirty pages, discard
-  clean pages that can be reconstructed, and save modified pages in swap.
-  Coordinate page eviction with copy-on-write and pin user buffers while
-  syscalls, filesystem operations, or device drivers access them.
-- Expose privileged `swapon`, `swapoff`, and swap usage reporting. Connect
-  `swapoff` to VM page restoration and migration. Add boot configuration for
-  opt-in activation and test failure handling when RAM or another area is full.
+- Verify page replacement, syscall buffer pinning, live swapoff and migration on all profiles and physical media.
+- Add boot configuration for opt-in activation if desired.
 - Add a bootable regression with a real SPRG larger than 64 KiB. Read data
   from widely separated file pages and use a large sparse BSS. Verify reload
   under memory pressure, parent/child isolation after swap, and teardown of

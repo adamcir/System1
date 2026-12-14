@@ -351,3 +351,14 @@ native-check: skrn-check smod-check user-programs
 
 $(COMPILE_OBJS): Makefile
 -include $(COMPILE_OBJS:.o=.d)
+
+.PHONY: swap-check
+swap-check:
+	mkdir -p build/host-tests
+	cc -std=c99 -O2 -Wall -Wextra -Iinclude -Isrc/kernel/core/fs -Isrc/kernel/core/mm -Isrc/kernel/core/posix -Isrc/kernel/core/usermode -Isrc/kernel/core/paging -Isrc/kernel/core/sprg tools/tests/swap_core_test.c src/kernel/core/mm/swap_core.c src/kernel/core/fs/block_core.c -o build/host-tests/swap-core
+	build/host-tests/swap-core
+	cc -std=c99 -O2 -Wall -Wextra -Iinclude -Isrc/kernel/core/fs -Isrc/kernel/core/posix tools/tests/swap_storage_test.c src/kernel/core/fs/swap_storage_core.c src/kernel/core/fs/block_core.c -o build/host-tests/swap-storage
+	build/host-tests/swap-storage
+	cc -std=c99 -O2 -Wall -Wextra -Iinclude -Isrc/kernel/core/fs -Isrc/kernel/core/mm -Isrc/kernel/core/posix -Isrc/kernel/core/usermode -Isrc/kernel/core/paging -Isrc/kernel/core/sprg tools/tests/user_vm_swap_test.c src/kernel/core/usermode/user_vm_core.c src/kernel/core/mm/swap_core.c src/kernel/core/fs/block_core.c -o build/host-tests/vm-swap
+	build/host-tests/vm-swap
+	python3 -m unittest discover -s tools/tests -p 'test_mkswap.py'

@@ -53,6 +53,11 @@ int swap_storage_lookup(const char* name, block_device_t** out_device,
     if (!name || !out_device || !out_start_lba || !out_page_count) return -POSIX_EINVAL;
     floppy = swap_is_floppy(name);
     device = floppy ? block_core_get_root_device() : block_core_find_device(name);
+    if (floppy && (!device || !device->write || device->sector_count != FLOPPY_SECTORS))
+        device = block_core_find_device("fd0");
+    /* The canonical floppy name prevents overlapping aliases to FAT root. */
+    if (!floppy && name[0]=='f' && name[1]=='d' && name[2]=='0' && !name[3])
+        return -POSIX_EINVAL;
     if (!device) return -POSIX_ENOENT;
     if (!device->write) return -POSIX_EROFS;
     if (device->sector_size != SECTOR_BYTES || device->sector_count < 1u + SECTORS_PER_PAGE)
@@ -60,7 +65,12 @@ int swap_storage_lookup(const char* name, block_device_t** out_device,
 
     if (floppy) {
         int rc = floppy_volume_sectors(device, &marker);
-        if (rc != 0) return rc;
+        if (rc != 0) {
+            /* Only an unmounted standalone floppy may have its swap
+               signature in sector zero. Mounted FAT media require a tail. */
+            if (device == block_core_get_root_device()) return rc;
+            marker = 0;
+        }
         if (marker >= device->sector_count) return -POSIX_ENOENT;
     }
 

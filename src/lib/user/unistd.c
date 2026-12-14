@@ -4,6 +4,7 @@
 #include "system1/stat.h"
 #include "system1/time.h"
 #include "system1/unistd.h"
+#include "system1/swap.h"
 #include "system1/task.h"
 #include "system1/user.h"
 #include "system1/permissions.h"
@@ -257,4 +258,18 @@ int system1_run(const char* path,char* const argv[],char* const envp[]) {
 int init_session(const char* path,char* const argv[],char* const envp[],const char* tty) {
     return posix_result(system1_syscall(SYS_INIT_SESSION,(uint32_t)(uintptr_t)path,
         (uint32_t)(uintptr_t)argv,(uint32_t)(uintptr_t)envp,(uint32_t)(uintptr_t)tty));
+}
+
+int swapon(const char* device) {
+    return posix_result(system1_syscall(SYS_SWAP_CONTROL,SYSTEM1_SWAP_ON,(uint32_t)(uintptr_t)device,0,0));
+}
+int swapoff(const char* device) {
+    return posix_result(system1_syscall(SYS_SWAP_CONTROL,SYSTEM1_SWAP_OFF,(uint32_t)(uintptr_t)device,0,0));
+}
+int swapmove(const char* source,const char* destination) {
+    return posix_result(system1_syscall(SYS_SWAP_CONTROL,SYSTEM1_SWAP_MOVE,
+        (uint32_t)(uintptr_t)source,(uint32_t)(uintptr_t)destination,0));
+}
+int swaplist(system1_swap_info_t* out,unsigned cap) {
+    return posix_result(system1_syscall(SYS_SWAP_LIST,(uint32_t)(uintptr_t)out,cap,0,0));
 }

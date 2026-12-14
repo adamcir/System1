@@ -46,7 +46,7 @@ System Load&Boot is the native BIOS bootloader family for System/1 and other sys
 
 ## Current limitations
 
-SPRG uses bounded low-address program slots, not a general demand-paged virtual address space. The scheduler is single-CPU; general POSIX signals and pipelines are not supported. ISO account changes are volatile. FAT12 permissions are path-based with bounded metadata; access control is not a hardened sandbox. Passwordless default accounts are for trusted development. General HDD/SSD installation, networking and broad PC hardware support are not claimed here.
+SPRG v1 uses bounded low-address slots; optional SPRG v2 uses private demand-paged mappings, COW and opt-in swap. Live swap controls: `swapon`, `swapoff`, `swapmove`, `swapstat`, `/proc/swaps`. See [Swap](docs/SWAP.md). The scheduler is single-CPU; general POSIX signals and pipelines are not supported. ISO account changes are volatile. FAT12 permissions are path-based with bounded metadata; access control is not a hardened sandbox. Passwordless default accounts are for trusted development. General HDD/SSD installation, networking and broad PC hardware support are not claimed here.
 
 ## Requirements on x86_64 Hosts
 
@@ -155,7 +155,7 @@ make run-32
 make run-64
 ```
 
-The x86-64 target builds native 64-bit SMU and runs SPRG v1 programs in long-mode ring 3. Replacement exec and asynchronous task spawning coexist; low-address program slots remain.
+The x86-64 target builds native 64-bit SMU and runs SPRG v1 or optional v2 programs in long-mode ring 3. Replacement exec and asynchronous task spawning coexist; low-address program slots remain.
 
 ### i386 Floppy
 

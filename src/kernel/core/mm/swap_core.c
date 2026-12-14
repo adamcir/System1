@@ -3,8 +3,8 @@
 #include "posix_errno.h"
 #include "swap_storage_core.h"
 
-#define SWAP_AREA_COUNT 8u
-#define SWAP_NAME_CAP 16u
+#define SWAP_AREA_COUNT SYSTEM1_SWAP_CAP
+#define SWAP_NAME_CAP SYSTEM1_SWAP_NAME_CAP
 #define SECTORS_PER_PAGE (SWAP_PAGE_BYTES / 512u)
 #define SWAP_SLOT_SHIFT 29u
 #define SWAP_SLOT_MASK ((1u << SWAP_SLOT_SHIFT) - 1u)
@@ -121,7 +121,21 @@ int swap_area_stats(const char* name, uint32_t* total, uint32_t* used) {
     return 0;
 }
 
-int swap_alloc_write(const void* aligned_page, uint32_t* slot) {
+int swap_list_areas(system1_swap_info_t* out, unsigned cap) {
+    unsigned n = 0u;
+    if (!out || !cap) return -POSIX_EINVAL;
+    for (unsigned i = 0u; i < SWAP_AREA_COUNT && n < cap; ++i) {
+        const swap_area_t* a = &areas[i];
+        if (!a->device) continue;
+        for (unsigned j = 0; j < SWAP_NAME_CAP; ++j)
+            out[n].name[j] = a->name[j];
+        out[n].total_pages = a->page_count;
+        out[n].used_pages = a->used_count;
+        ++n;
+    }
+    return (int)n;
+}
+static int alloc_write(const void* aligned_page, uint32_t* slot, swap_area_t* target) {
     uint32_t i;
     int rc = -POSIX_ENOSPC;
     if (!slot || !aligned_page) return -POSIX_EINVAL;
@@ -129,7 +143,7 @@ int swap_alloc_write(const void* aligned_page, uint32_t* slot) {
     for (i = 0u; i < SWAP_AREA_COUNT; ++i) {
         swap_area_t* area = &areas[i];
         uint32_t page;
-        if (!area->device || area->draining || area->used_count == area->page_count)
+        if ((target && area != target) || !area->device || area->draining || area->used_count == area->page_count)
             continue;
 
         page = area->next_page;
@@ -150,6 +164,9 @@ int swap_alloc_write(const void* aligned_page, uint32_t* slot) {
     return rc;
 }
 
+int swap_alloc_write(const void* aligned_page, uint32_t* slot) {
+    return alloc_write(aligned_page, slot, 0);
+}
 int swap_read(uint32_t slot, void* aligned_page) {
     uint32_t page;
     const swap_area_t* area = find_slot(slot, &page);
@@ -177,13 +194,15 @@ static void release_area(swap_area_t* area) {
     migration_page = 0;
 }
 
-int swap_disable_area(const char* name, swap_move_page_t move) {
+static int drain_area(const char* name, swap_area_t* target, swap_move_page_t move) {
     swap_area_t* area = find_area(name);
     uint32_t page;
     int rc = 0;
     if (!area) return -POSIX_ENOENT;
-    if (area->draining || (area->used_count && !move)) return -POSIX_EINVAL;
+    if (area == target || area->draining || (area->used_count && !move)) return -POSIX_EINVAL;
 
+    if (target && area->used_count > target->page_count - target->used_count)
+        return -POSIX_ENOSPC;
     area->draining = 1u;
     for (page = 0u; page < area->page_count && area->used_count; ++page) {
         uint32_t old_slot, new_slot = 0u;
@@ -192,7 +211,8 @@ int swap_disable_area(const char* name, swap_move_page_t move) {
         old_slot = slot_handle(area, page);
         rc = swap_read(old_slot, migration_page);
         if (rc < 0) break;
-        write_rc = swap_alloc_write(migration_page, &new_slot);
+        write_rc = alloc_write(migration_page, &new_slot, target);
+        if (target && write_rc < 0) { rc = write_rc; break; }
         rc = move(old_slot, new_slot, migration_page);
         if (rc < 0) {
             swap_free(new_slot);
@@ -204,4 +224,23 @@ int swap_disable_area(const char* name, swap_move_page_t move) {
     area->draining = 0u;
     if (rc == 0) release_area(area);
     return rc;
+}
+
+int swap_disable_area(const char* name, swap_move_page_t move) {
+    return drain_area(name, 0, move);
+}
+int swap_redirect_area(const char* source, const char* target, swap_move_page_t move) {
+    swap_area_t* from = find_area(source);
+    swap_area_t* to = find_area(target);
+    int rc;
+    if (!from) return -POSIX_ENOENT;
+    if (from == to) return -POSIX_EINVAL;
+    if (!to) {
+        rc = swap_enable_area(target);
+        if (rc < 0) return rc;
+        to = find_area(target);
+    }
+    /* A failed migration retains source and destination; completed
+       moves remain valid, and old slots are retired only after success. */
+    return drain_area(source, to, move);
 }

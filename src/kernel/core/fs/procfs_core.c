@@ -2,9 +2,10 @@
 #include "mm.h"
 #include "interrupts.h"
 #include "module.h"
+#include "usermode.h"
 
 /* Small, bounded, dynamically generated /proc snapshots. */
-#define PROC_BUF_SIZE 480u
+#define PROC_BUF_SIZE 640u
 
 typedef struct {
     char* buf;
@@ -48,6 +49,16 @@ static uint32_t proc_build(uint32_t which, char* buf, uint32_t cap) {
             if (name) { proc_text(&w, name); proc_char(&w, '\n'); }
         }
     }
+    if (which == 4u) {
+        system1_swap_info_t areas[SYSTEM1_SWAP_CAP];
+        int n = usermode_swap_snapshot(areas, SYSTEM1_SWAP_CAP);
+        proc_text(&w, "Device Size(KiB) Used(KiB)\n");
+        for (int i = 0; i < n; ++i) {
+            proc_text(&w, areas[i].name); proc_char(&w, ' ');
+            proc_num(&w, areas[i].total_pages * 4u); proc_char(&w, ' ');
+            proc_num(&w, areas[i].used_pages * 4u); proc_char(&w, '\n');
+        }
+    }
     if (cap) buf[w.len] = '\0';
     return w.len;
 }
@@ -55,7 +66,7 @@ static uint32_t proc_build(uint32_t which, char* buf, uint32_t cap) {
 int procfs_read(uint32_t which, uint32_t offset, char* out, uint32_t cap, uint32_t* read) {
     char snapshot[PROC_BUF_SIZE];
     uint32_t n, i;
-    if (which >= 4u || !out || !read) return FS_ERR_INVALID;
+    if (which >= 5u || !out || !read) return FS_ERR_INVALID;
     n = proc_build(which, snapshot, sizeof(snapshot));
     *read = 0u;
     if (offset >= n) return FS_OK;
@@ -66,7 +77,7 @@ int procfs_read(uint32_t which, uint32_t offset, char* out, uint32_t cap, uint32
 }
 int procfs_size(uint32_t which, uint32_t* out) {
     char snapshot[PROC_BUF_SIZE];
-    if (which >= 4u || !out) return FS_ERR_INVALID;
+    if (which >= 5u || !out) return FS_ERR_INVALID;
     *out = proc_build(which, snapshot, sizeof(snapshot));
     return FS_OK;
 }

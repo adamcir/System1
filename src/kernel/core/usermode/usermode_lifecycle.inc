@@ -1,5 +1,33 @@
 /* Shared lifecycle for all x86 profiles. No live kernel stack is cloned. */
+#include "swap_core.h"
 extern void usermode_fork_return(void);
+
+void usermode_syscall_begin(void) {
+    FORK_IRQ_FLAGS flags = irq_save();
+    if (running) user_vm_begin_syscall(running->vm);
+    irq_restore(flags);
+}
+void usermode_syscall_end(void) {
+    FORK_IRQ_FLAGS flags = irq_save();
+    if (running) user_vm_end_syscall(running->vm);
+    irq_restore(flags);
+}
+int usermode_swap_control(unsigned op, const char* source, const char* target) {
+    FORK_IRQ_FLAGS flags = irq_save();
+    int rc = -POSIX_EINVAL;
+    if (op == SYSTEM1_SWAP_ON) rc = swap_enable_area(source);
+    else if (op == SYSTEM1_SWAP_OFF) rc = swap_disable_area(source, user_vm_move_swap);
+    else if (op == SYSTEM1_SWAP_MOVE) rc = swap_redirect_area(source, target, user_vm_move_swap);
+    irq_restore(flags);
+    return rc;
+}
+int usermode_swap_snapshot(system1_swap_info_t* out, unsigned cap) {
+    FORK_IRQ_FLAGS flags = irq_save();
+    int rc = swap_list_areas(out, cap);
+    irq_restore(flags);
+    return rc;
+}
+
 
 int usermode_start_init(const char* path) {
     char* argv[] = {(char*)path, 0};
@@ -35,6 +63,7 @@ int usermode_fork(void) {
         if (!t->backing) goto done;
         copy_bytes((void*)t->backing, (const void*)TASK_USER_BASE, TASK_USER_SIZE);
     }
+    user_vm_reserve(USERMODE_KERNEL_STACK_SIZE / 4096u + 4u);
     t->stack = (uintptr_t)mm_core_alloc_pages(USERMODE_KERNEL_STACK_SIZE / 4096u);
     if (!t->stack) goto done;
     zero_bytes((void*)t->stack, USERMODE_KERNEL_STACK_SIZE);

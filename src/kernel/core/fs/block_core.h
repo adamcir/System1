@@ -6,7 +6,7 @@
 
 typedef struct block_device block_device_t;
 #define BLOCK_DEVICE_NAME_CAP 8u
-#define BLOCK_DEVICE_CAP 4u
+#define BLOCK_DEVICE_CAP 8u
 
 struct block_device {
     uint32_t sector_size;

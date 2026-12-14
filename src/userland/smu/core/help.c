@@ -7,8 +7,9 @@ int main(int argc, char** argv, char** envp) {
     u_puts(SMU_NAME " (SMU)\n");
     u_puts("MultiShell (MSh) and independent System/1 utilities\n");
     u_puts("Builtins: cd exit logout\n");
-    u_puts("Programs: help clear echo ls cat pwd mkdir touch write rm ln readlink stat history sleep true false adatext kconfig sync reboot shutdown ps top kill killall renice spawn syslogon whoami id users useradd passwd hostname usermod admdo groupadd groups gpasswd chmod chown chgrp bomb\n");
+    u_puts("Programs: help clear echo ls cat pwd mkdir touch write rm ln readlink stat history sleep true false adatext kconfig sync reboot shutdown ps top kill killall renice spawn syslogon whoami id users useradd passwd hostname usermod admdo groupadd groups gpasswd chmod chown chgrp bomb swapon swapoff swapmove swapstat\n");
     u_puts("Diagnostics: bomb help, bomb all (disposable test image)\n");
+    u_puts("Swap: swapon DEVICE, swapoff DEVICE, swapmove SOURCE DESTINATION, swapstat\n");
     u_puts("Tasks: spawn program [args], ps, top [-n count], kill pid, killall name, renice priority pid\n");
     u_puts("Accounts: whoami, id, users, useradd name, passwd [user], usermod -l new old, hostname [name], logout\n");
     u_puts("Admin: admdo command [args] (admdoers and root password)\n");
