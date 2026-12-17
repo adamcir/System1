@@ -1319,3 +1319,9 @@ uint8_t fs_core_is_writable(void) {
     if (g_media_kind == FS_MEDIA_ISO9660) return 0u;
     return 1u;
 }
+
+const char* fs_core_root_type(void) {
+    if (g_media_kind == FS_MEDIA_FAT12) return "fat12";
+    if (g_media_kind == FS_MEDIA_ISO9660) return "iso9660";
+    return "ramfs";
+}

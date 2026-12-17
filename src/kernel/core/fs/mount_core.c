@@ -87,10 +87,11 @@ int mount_core_remove(const char* path) {
     return FS_OK;
 }
 
-int mount_core_info(unsigned index, const char** device, const char** path) {
+int mount_core_info(unsigned index, const char** device, const char** path, unsigned* fat_bits) {
     if (index >= MOUNT_CAP || !mounts[index].volume) return 0;
     *device = mounts[index].device;
     *path = mounts[index].path;
+    *fat_bits = fat12_core_volume_type(mounts[index].volume);
     return 1;
 }
 

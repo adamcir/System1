@@ -3,10 +3,34 @@
 #include "system1/fcntl.h"
 #include "system1/errno.h"
 #include "system1/stat.h"
+#include "system1/dirent.h"
 
 static int same(const char* a, const char* b) {
     while (*a && *a == *b) { ++a; ++b; }
     return *a == *b;
+}
+
+static int verify_file(const char* path) {
+    char data[4];
+    struct stat st;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    int ok = fstat(fd, &st) == 0 && st.st_size == 1536u &&
+        lseek(fd, 510, SEEK_SET) == 510 && read(fd, data, 4) == 4 &&
+        data[0] == 'A' && data[1] == 'A' && data[2] == 'B' && data[3] == 'B' &&
+        lseek(fd, 1022, SEEK_SET) == 1022 && read(fd, data, 4) == 4 &&
+        data[0] == 'B' && data[1] == 'B' && data[2] == 'C' && data[3] == 'C' &&
+        lseek(fd, 0, SEEK_SET) == 0 && read(fd, data, 4) == 4 &&
+        data[0] == 'A' && data[3] == 'A';
+    return close(fd) == 0 && ok;
+}
+
+static int verify_listing(const char* path) {
+    struct dirent entries[64];
+    int count = getdents(path, entries, 64);
+    for (int i = 0; i < count; ++i)
+        if (same(entries[i].d_name, "subdir") && entries[i].d_type == DT_DIR) return 1;
+    return 0;
 }
 
 static int fail(const char* msg) {
@@ -26,6 +50,9 @@ int main(void) {
         return fail("MOUNT TEST: invalid FAT12 geometry");
     if (mount("/dev/ata0p1", "/mnt/disk") < 0 || mount("ata0p3", "/mnt/disk2") < 0)
         return fail("MOUNT TEST: mount failed");
+    if (!verify_listing("/mnt/disk") || !verify_listing("/mnt/disk2") ||
+        !verify_file("/mnt/disk/subdir/long data.bin") || !verify_file("/mnt/disk2/subdir/long data.bin"))
+        return fail("MOUNT TEST: directories or cluster chain");
     if (mount("ata0p1", "/mnt/disk2") != -1 || errno != EBUSY)
         return fail("MOUNT TEST: duplicate mount");
     a = open("/mnt/disk/text.txt", O_RDONLY);

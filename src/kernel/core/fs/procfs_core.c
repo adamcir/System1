@@ -71,13 +71,16 @@ static uint32_t proc_build(uint32_t which, char* buf, uint32_t cap) {
         }
     }
     if (which == 6u) {
-        proc_text(&w, "Device Mountpoint Mode\nboot / ");
-        proc_text(&w, fs_core_is_writable() ? "rw\n" : "ro\n");
+        proc_text(&w, "Device Mountpoint Mode Filesystem\nboot / ");
+        proc_text(&w, fs_core_is_writable() ? "rw " : "ro ");
+        proc_text(&w, fs_core_root_type()); proc_char(&w, '\n');
         for (unsigned i = 0; i < MOUNT_CAP; ++i) {
             const char *device, *path;
-            if (!mount_core_info(i, &device, &path)) continue;
+            unsigned bits;
+            if (!mount_core_info(i, &device, &path, &bits)) continue;
             proc_text(&w, device); proc_char(&w, ' ');
-            proc_text(&w, path); proc_text(&w, " ro\n");
+            proc_text(&w, path); proc_text(&w, " ro fat");
+            proc_num(&w, bits); proc_char(&w, '\n');
         }
     }
     if (cap) buf[w.len] = '\0';

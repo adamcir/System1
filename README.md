@@ -59,7 +59,7 @@ under `/dev`. Larger devices remain available to the kernel sector interface.
 Extended/logical partitions, GPT and HDD boot are pending. Prepared swap areas
 can use the registered sector devices.
 
-Root can attach up to four FAT12 volumes from ATA devices or partitions, at
+Root can attach up to four FAT12, FAT16 or FAT32 volumes from ATA devices or partitions, at
 existing directories under `/mnt`. Secondary mounts are read-only and root-only.
 The boot images include `/mnt/disk` and `/mnt/disk2`. Open files, working
 directories and demand-paged executables keep their mounts busy until released.
@@ -73,13 +73,14 @@ umount /mnt/disk2
 umount /mnt/disk
 ```
 
-FAT16/FAT32, writable secondary volumes and additional filesystem types are pending.
+Writable secondary volumes and additional filesystem types are pending. FAT16 and FAT32 support reading directories, long names within the existing name limits, fragmented files, and running SPRG programs.
 
 Run `make partition-check` for host MBR tests and
 `python3 tools/tests/qemu_process_smoke.py --mode disk` after `make all`
 for the QEMU partition discovery and read-boundary test.
 Use `make all WITH_TESTS=1` and `python3 tools/tests/qemu_process_smoke.py --mode mount`
 for simultaneous mounts, busy unmounts and executing a SPRG from an ATA partition.
+Use `--mode fat` to exercise a mixed FAT16/FAT32 disk with fragmented files, high FAT32 clusters and an active non-default FAT copy.
 
 ## Requirements on x86_64 Hosts
 

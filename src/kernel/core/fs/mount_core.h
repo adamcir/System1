@@ -12,6 +12,6 @@ int mount_core_remove(const char* path);
 int mount_core_contains(const char* path);
 int mount_core_pin_exec(uint32_t node);
 void mount_core_unpin_exec(uint32_t node);
-int mount_core_info(unsigned index, const char** device, const char** path);
+int mount_core_info(unsigned index, const char** device, const char** path, unsigned* fat_bits);
 
 #endif

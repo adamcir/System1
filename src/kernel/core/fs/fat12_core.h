@@ -8,6 +8,7 @@ typedef struct fat12_volume fat12_volume_t;
 int fat12_core_mount(block_device_t* dev);
 int fat12_core_create_volume(block_device_t* dev, fat12_volume_t** out);
 void fat12_core_select_volume(fat12_volume_t* volume);
+unsigned fat12_core_volume_type(const fat12_volume_t* volume);
 void fat12_core_destroy_volume(fat12_volume_t* volume);
 int fat12_core_pin_exec(uint32_t node_id);
 void fat12_core_unpin_exec(uint32_t node_id);

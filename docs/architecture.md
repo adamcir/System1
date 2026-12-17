@@ -121,14 +121,13 @@ nodes are read-only.
 ## Secondary mounts
 
 The boot filesystem remains `/`. A VFS dispatcher routes path operations to
-FAT12 volumes attached under `/mnt` and distinguishes their open node IDs from
-root and pseudo-filesystem IDs. Each FAT12 volume has its own BPB, directory
+FAT12/FAT16/FAT32 volumes attached under `/mnt` and distinguishes their open node IDs from
+root and pseudo-filesystem IDs. Each FAT volume has its own BPB, directory
 state and open-file table. Scratch buffers are shared by serialized filesystem
-operations. The kernel checks the FAT12 geometry against the partition size
-before accepting a volume, and bounds directory chain traversal.
+operations. The kernel classifies FAT by data cluster count, validates its geometry against the partition size, and follows the selected FAT copy. FAT32 uses a cluster-chain root directory and 28-bit cluster numbers. File and directory traversal detects cycles and invalid or reserved clusters.
 
 Root can mount existing directories under `/mnt` via `mount`/`umount`; the
-first implementation exposes up to four read-only, root-only FAT12 mounts.
+current implementation exposes up to four read-only, root-only FAT12, FAT16 or FAT32 mounts.
 Unmount refuses volumes with open files (including executable image pins) or
 active process working directories. `/proc/mounts` lists the active mounts.
 The separate read-only policy avoids storing foreign volumes' permissions in
