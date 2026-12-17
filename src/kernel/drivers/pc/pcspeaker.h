@@ -4,4 +4,6 @@
 void pcspeaker_beep(void);
 void pcspeaker_tick(void);
 void pcspeaker_timer_rate(uint32_t hz);
+int pcspeaker_play(uint32_t hz);
+void pcspeaker_stop(void);
 #endif
