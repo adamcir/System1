@@ -171,6 +171,7 @@ help:
 	@echo "  img-32            Build i386 floppy image ($(IMG32))"
 	@echo "  PANIC_TEST=1      Build/run separate intentional PID 1 panic images"
 	@echo "  media             Package media/disk, media/cd and media/floppy"
+	@echo "  demos              Build optional FAT12 demo floppy for both architectures"
 	@echo "  run                Run i386 ISO with custom media"
 	@echo "  run-32            Run i386 ISO in QEMU"
 	@echo "  run-64            Run x86_64 ISO in QEMU"
@@ -393,9 +394,20 @@ custom-32:
 custom-64:
 	$(MAKE) -C src/custom ARCH=x86_64
 
-.PHONY: demos demos-32 demos-64
-demos: demos-32 demos-64
-demos-32:
+.PHONY: demos
+demos:
 	$(MAKE) -C src/demos ARCH=i386
-demos-64:
 	$(MAKE) -C src/demos ARCH=x86_64
+	mkdir -p build/artifacts/demos
+	@set -eu; img=build/artifacts/demos/demos.img.tmp; \
+	trap 'rm -f "$$img"' EXIT; \
+	truncate -s 1474560 "$$img"; \
+	mkfs.fat -F 12 -n SYSTEM1DEMO "$$img"; \
+	for arch in i386 x86_64; do \
+	    mmd -i "$$img" "::/$$arch"; \
+	    for prg in build/artifacts/demos/$$arch/*.prg; do \
+	        [ -f "$$prg" ] || continue; \
+	        mcopy -i "$$img" "$$prg" "::/$$arch/"; \
+	    done; \
+	done; \
+	mv "$$img" build/artifacts/demos/demos.img
