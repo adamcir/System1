@@ -21,6 +21,8 @@ USERLAND_STAGE_ENV := SPRG_VERSION=$(SPRG_VERSION) WITH_SMU=$(WITH_SMU) WITH_INI
 QEMU32       ?= qemu-system-i386 -m 32M
 QEMU64       ?= qemu-system-x86_64 -m 64M
 QEMUFLP      ?= qemu-system-i386 -m 4M
+QEMU_AUDIO_BACKEND ?= pa
+QEMU_AUDIO_ARGS ?= -audiodev $(QEMU_AUDIO_BACKEND),id=pcspk -machine pcspk-audiodev=pcspk
 
 BUILD_DIR := build
 BUILD_OBJ := $(BUILD_DIR)/obj
@@ -323,13 +325,13 @@ media:
 run: run-32
 
 run-32: $(ISO32) media
-	$(QEMU32) -boot d -cdrom $(ISO32) $(MEDIA_IDE_ARGS) $(MEDIA_FLOPPY_ARG)0
+	$(QEMU32) $(QEMU_AUDIO_ARGS) -boot d -cdrom $(ISO32) $(MEDIA_IDE_ARGS) $(MEDIA_FLOPPY_ARG)0
 
 run-64 run-x86_64: $(ISO64) media
-	$(QEMU64) -boot d -cdrom $(ISO64) $(MEDIA_IDE_ARGS) $(MEDIA_FLOPPY_ARG)0
+	$(QEMU64) $(QEMU_AUDIO_ARGS) -boot d -cdrom $(ISO64) $(MEDIA_IDE_ARGS) $(MEDIA_FLOPPY_ARG)0
 
 run-img-32: $(IMG32) media
-	$(QEMUFLP) -boot a -drive file=$(IMG32),format=raw,if=floppy,index=0 $(MEDIA_IDE_ARGS) $(MEDIA_FLOPPY_ARG)1
+	$(QEMUFLP) $(QEMU_AUDIO_ARGS) -boot a -drive file=$(IMG32),format=raw,if=floppy,index=0 $(MEDIA_IDE_ARGS) $(MEDIA_FLOPPY_ARG)1
 
 
 clean:
