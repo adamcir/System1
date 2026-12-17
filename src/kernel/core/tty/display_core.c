@@ -1,4 +1,5 @@
 #include "display.h"
+#include "pcspeaker.h"
 
 static const system_display_ops_t* active_display;
 
@@ -28,7 +29,10 @@ int display_render_frame(const struct system1_tty_frame* frame) {
     active_display->render_frame(frame);
     return 0;
 }
-void display_device_putc(char c) { if (active_display) active_display->putc(c); }
+void display_device_putc(char c) {
+    if (c == '\a') { pcspeaker_beep(); return; }
+    if (active_display) active_display->putc(c);
+}
 void display_putc(char c) {
     display_device_putc(c);
 }
