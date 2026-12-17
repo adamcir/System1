@@ -1,6 +1,7 @@
 #include "types.h"
 #include "interrupts_common.h"
 #include "irq_chip.h"
+#include "pcspeaker.h"
 #include "process_core.h"
 
 
@@ -24,10 +25,12 @@ void interrupts_common_pic_set_default_masks(void) {
 
 void interrupts_common_pit_init(uint32_t hz) {
     irq_chip_init_timer(hz);
+    pcspeaker_timer_rate(hz);
 }
 
 void interrupts_common_timer_irq(interrupts_common_state_t* state) {
     state->timer_ticks++;
+    pcspeaker_tick();
     process_core_tick();
 }
 
