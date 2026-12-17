@@ -7,6 +7,7 @@ X64_LD       ?= $(shell command -v x86_64-elf-ld 2>/dev/null || command -v x86_6
 WITH_SMU ?= 1
 WITH_INIT ?= 1
 WITH_TESTS ?= 0
+SPRG_VERSION ?= 2
 FLOPPY_SWAP_KIB ?= 0
 PANIC_TEST ?= 0
 ifeq ($(PANIC_TEST),1)
@@ -15,7 +16,7 @@ else
 IMAGE_SUFFIX :=
 endif
 USERLAND_TARGETS := $(if $(filter 1,$(WITH_SMU)),smu) $(if $(filter 1,$(WITH_INIT)),sinit) $(if $(filter 1,$(WITH_TESTS)),process-check) $(if $(filter 1,$(PANIC_TEST)),bomb)
-USERLAND_STAGE_ENV := WITH_SMU=$(WITH_SMU) WITH_INIT=$(WITH_INIT) WITH_TESTS=$(WITH_TESTS) PANIC_TEST=$(PANIC_TEST)
+USERLAND_STAGE_ENV := SPRG_VERSION=$(SPRG_VERSION) WITH_SMU=$(WITH_SMU) WITH_INIT=$(WITH_INIT) WITH_TESTS=$(WITH_TESTS) PANIC_TEST=$(PANIC_TEST)
 
 QEMU32       ?= qemu-system-i386 -m 32M
 QEMU64       ?= qemu-system-x86_64 -m 64M

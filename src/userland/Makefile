@@ -4,7 +4,7 @@ I386_LD ?= $(shell command -v i686-elf-ld 2>/dev/null || command -v i686-linux-g
 ROOT_DIR := ../..
 ARCH ?= i386
 BUILD_DIR := build/$(ARCH)
-SPRG_VERSION ?= 1
+SPRG_VERSION ?= 2
 ifeq ($(ARCH),x86_64)
 I386_CC := $(shell command -v x86_64-elf-gcc 2>/dev/null || command -v x86_64-linux-gnu-gcc 2>/dev/null || command -v gcc)
 I386_LD := $(shell command -v x86_64-elf-ld 2>/dev/null || command -v x86_64-linux-gnu-ld 2>/dev/null || command -v ld)
@@ -51,14 +51,14 @@ COMMON_OBJS := \
 	$(BUILD_DIR)/syscall.o \
 	$(BUILD_DIR)/errno.o
 USERLAND_OBJS := $(COMMON_OBJS) $(COMMAND_PRGS:.prg=.o) \
-	$(addprefix $(BUILD_DIR)/,msh.o redir.o init.o proctest.o)
+	$(addprefix $(BUILD_DIR)/,msh.o redir.o init.o proctest.o vmtest.o)
 
 .PHONY: all check clean smu sinit process-check bomb
 
 all: smu sinit
 smu: $(MSH_PRG) $(COMMAND_PRGS)
 sinit: $(BUILD_DIR)/init.prg
-process-check: $(BUILD_DIR)/proctest.prg
+process-check: $(BUILD_DIR)/proctest.prg $(if $(filter 2,$(SPRG_VERSION)),$(BUILD_DIR)/vmtest.prg)
 bomb: $(BUILD_DIR)/bomb.prg
 
 $(BUILD_DIR):
@@ -95,6 +95,9 @@ $(BUILD_DIR)/bomb.o: $(SMU_DIR)/diagnostics/bomb.c $(ROOT_DIR)/include/system1/w
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/proctest.o: tests/proctest.c | $(BUILD_DIR)
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
+
+$(BUILD_DIR)/vmtest.o: tests/vmtest.c | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/init.o: sinit/init.c | $(BUILD_DIR)

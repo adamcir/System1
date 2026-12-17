@@ -17,14 +17,14 @@ offline recovery. Missing SMU does not cause PID 1 to exit.
 
 ## Process API
 
-fork copies the current private SPRG window and syscall return frame, and
-clones open descriptors. Parent receives child PID, child receives zero.
+fork shares SPRG v2 pages with copy-on-write, copies the legacy v1
+window and syscall return frame as appropriate, and clones open descriptors. Parent receives child PID, child receives zero.
 execve replaces the current image and retains PID, cwd, credentials and
 descriptors; failure leaves the old image intact. waitpid supports positive
 PID or -1, blocking or WNOHANG; wait status encodes exit or fatal signal.
 system1_run preserves the old synchronous SMU execution contract.
 Detached task_spawn remains an extension and is automatically reaped.
-No copy-on-write, process groups, general signals or pipes yet.
+Process groups, general signals and pipes are still pending.
 
 Run make native-check and make all; test ps, logout, independent VGA/COM1,
 fork/exec/wait and removing SMU on a test image. Full QEMU verification

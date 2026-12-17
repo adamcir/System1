@@ -44,12 +44,20 @@ jobs:
         if: success() || failure()
         run: python3 tools/tests/qemu_process_smoke.py --mode process
 
+      - name: Test large SPRG v2 programs and live swap on all profiles
+        run: python3 tools/tests/qemu_process_smoke.py --mode vm
+
       - name: Ensure removing vga.mod disables video driver
         if: success() || failure()
         run: python3 tools/tests/qemu_process_smoke.py --mode no-vga
 
       - name: Check userspace programs
         run: make -C src/userland check
+
+      - name: Verify legacy SPRG v1 compatibility
+        run: |
+          make all WITH_TESTS=1 SPRG_VERSION=1
+          python3 tools/tests/qemu_process_smoke.py --mode process
 
       - name: Verify portable kernel boundaries
         if: always()

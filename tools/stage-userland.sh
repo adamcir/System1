@@ -6,7 +6,7 @@ stage_userland() {
   if [[ "${WITH_SMU:-1}" == 1 ]]; then
     for file in "$programs"/*.prg; do
       name="${file##*/}"
-      case "$name" in init.prg|proctest.prg) continue ;; esac
+      case "$name" in init.prg|proctest.prg|vmtest.prg) continue ;; esac
       cp "$file" "$stage/bin/"
     done
   else
@@ -14,11 +14,15 @@ stage_userland() {
     mkdir -p "$stage/bin"
   fi
   rm -f "$stage/bin/init.prg" "$stage/bin/proctest.prg" "$stage/sbin/init.prg" "$stage/sbin/proctest.prg"
+  rm -f "$stage/bin/vmtest.prg" "$stage/sbin/vmtest.prg"
   if [[ "${WITH_INIT:-1}" == 1 ]]; then
     cp "$programs/init.prg" "$stage/sbin/"
   fi
   if [[ "${WITH_TESTS:-0}" == 1 ]]; then
     cp "$programs/proctest.prg" "$stage/sbin/"
+    if [[ "${SPRG_VERSION:-2}" == 2 ]]; then
+      cp "$programs/vmtest.prg" "$stage/sbin/"
+    fi
   fi
   if [[ "${PANIC_TEST:-0}" == 1 ]]; then
     cp "$programs/bomb.prg" "$stage/sbin/panic.prg"

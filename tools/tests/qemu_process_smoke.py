@@ -1,4 +1,4 @@
-"""Run optional process test on fresh images via the serial Logon."""
+"""Run boot, process and VM tests on fresh images via serial Logon."""
 import argparse
 import os
 import tempfile
@@ -57,6 +57,27 @@ def run(name, args, mode):
         if mode == "process":
             send(b"/sbin/proctest.prg\r")
             until(b"PROC TEST PASS")
+        elif mode == "vm":
+            send(b"/sbin/vmtest.prg\r")
+            start = cursor
+            until(b" > ", timeout=180)
+            if b"VM TEST PASS" not in log[start:cursor]:
+                raise RuntimeError(f"{name}: VM test failed")
+            send(b"swapstat\r")
+            until(b"ata1")
+            until(b" > ")
+            send(b"swapoff ata1\r")
+            until(b"swapoff: OK")
+            until(b" > ")
+            send(b"swapstat\r")
+            until(b"No active swap.")
+            until(b" > ")
+            if name == "i386-floppy":
+                send(b"rm /sbin/vmtest.prg\r")
+                until(b" > ")
+                send(b"stat /sbin/vmtest.prg\r")
+                until(b"stat: cannot stat ")
+                until(b"/sbin/vmtest.prg")
         else:
             start = cursor
             send(b"cat /proc/modules\r")
@@ -91,6 +112,16 @@ def run(name, args, mode):
                 p.kill()
                 p.wait()
 
+def swap_drives(tmp):
+    args = []
+    for index in range(2):
+        image = pathlib.Path(tmp) / f"swap{index}.img"
+        subprocess.run(["python3", str(ROOT / "tools/mkswap.py"), "device",
+                        str(image), "8192"], check=True)
+        args += ["-drive", f"file={image},format=raw,if=ide,index={index}"]
+    return args
+
+
 def run_floppy(mode):
     with tempfile.TemporaryDirectory() as tmp:
         image = pathlib.Path(tmp) / "floppy.img"
@@ -100,14 +131,21 @@ def run_floppy(mode):
             subprocess.run(["mdel", "-i", str(image), "::/boot/modules/vga.mod"], check=True)
             name += "-no-vga"
         run(name, ["qemu-system-i386", "-m", "4M", "-drive",
-                   f"file={image},format=raw,if=floppy"], mode)
+                   f"file={image},format=raw,if=floppy"] +
+            (["-boot", "a"] + swap_drives(tmp) if mode == "vm" else []), mode)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=("boot", "process", "no-vga"), default="process")
+    parser.add_argument("--mode", choices=("boot", "process", "no-vga", "vm"), default="process")
     mode = parser.parse_args().mode
     if mode != "no-vga":
         for name, args in PROFILES:
-            run(name, args, mode)
+            if mode == "vm":
+                with tempfile.TemporaryDirectory() as tmp:
+                    args = args.copy()
+                    args[args.index("-m") + 1] = "16M"
+                    run(name, args + ["-boot", "d"] + swap_drives(tmp), mode)
+            else:
+                run(name, args, mode)
     run_floppy(mode)
