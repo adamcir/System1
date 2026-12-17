@@ -628,7 +628,318 @@ static int parse_line(const char* line) {
             if (quote != 0u && c == (char)quote) {
                 quote = 0u; ++i; continue;
             }
-            if (c == '\\' && quote != '\'') {
+            if (c == '\\' && quote != '\'' &&
+                (quote != '"' || line[i + 1u] == '"' || line[i + 1u] == '\\' ||
+                 line[i + 1u] == '
+                ++i;
+                if (line[i] == '\0') return -2;
+                c = line[i++];
+                escaped = 1u;
+            } else {
+                ++i;
+            }
+
+            if (out + 1u >= TOKEN_LEN) return -1;
+            if (escaped == 0u && quote == 0u && (c == '*' || c == '?')) glob = 1u;
+            g_tokens[count][out++] = c;
+        }
+
+        if (quote != 0u) return -2;
+        g_tokens[count][out] = '\0';
+        g_token_glob[count] = glob;
+        ++count;
+    }
+
+    return (int)count;
+}
+
+static int wildcard_match(const char* pattern, const char* text) {
+    if (*pattern == '\0') return *text == '\0';
+    if (*pattern == '*') {
+        do {
+            if (wildcard_match(pattern + 1, text)) return 1;
+        } while (*text++ != '\0');
+        return 0;
+    }
+    if (*pattern == '?') return *text != '\0' && wildcard_match(pattern + 1, text + 1);
+    return *pattern == *text && wildcard_match(pattern + 1, text + 1);
+}
+
+static int expand_one(const char* token, char** outv, unsigned* outc) {
+    struct dirent entries[64];
+    char dir[PATH_CAP];
+    char base[PATH_CAP];
+    const char* pattern = token;
+    int slash = -1;
+    unsigned i;
+    int n;
+    int m;
+    unsigned matches = 0u;
+
+    for (i = 0u; token[i] != '\0'; ++i) if (token[i] == '/') slash = (int)i;
+
+    if (slash >= 0) {
+        if (slash == 0) { dir[0] = '/'; dir[1] = '\0'; }
+        else {
+            for (i = 0u; i < (unsigned)slash && i + 1u < sizeof(dir); ++i) dir[i] = token[i];
+            dir[i] = '\0';
+        }
+        for (i = 0u; i <= (unsigned)slash && i + 1u < sizeof(base); ++i) base[i] = token[i];
+        base[i] = '\0';
+        pattern = token + slash + 1;
+    } else {
+        (void)u_copy(dir, sizeof(dir), ".");
+        base[0] = '\0';
+    }
+
+    n = getdents(dir, entries, 64u);
+    if (n > 0) {
+        for (m = 0; m < n && *outc < EXEC_ARG_CAP - 1u; ++m) {
+            if (entries[m].d_name[0] == '.' && pattern[0] != '.') continue;
+            if (!wildcard_match(pattern, entries[m].d_name)) continue;
+            if (u_join3(g_glob_storage[*outc], PATH_CAP, base, entries[m].d_name, "") != 0) continue;
+            outv[*outc] = g_glob_storage[*outc];
+            ++(*outc);
+            ++matches;
+        }
+    }
+
+    if (matches == 0u && *outc < EXEC_ARG_CAP - 1u) outv[(*outc)++] = (char*)token;
+    return 0;
+}
+
+static int run_external(int argc, char** argv) {
+    char path[PATH_CAP];
+    unsigned n = u_strlen(argv[0]);
+    char* env[] = {g_serial ? "TTY=ttyS0" : "TTY=tty1", 0};
+    if (n >= 4u && u_streq(argv[0] + n - 4u, ".msh")) {
+        char* script_args[] = {"msh", argv[0], 0};
+        if (argc != 1) { u_err("msh: script arguments not supported yet\n"); return 2; }
+        return system1_run("/bin/msh.prg", script_args, env);
+    }
+
+    if (u_has_slash(argv[0])) {
+        if (u_copy(path, sizeof(path), argv[0]) != 0) return -1;
+    } else {
+        if (u_join3(path, sizeof(path), g_path, "/", argv[0]) != 0) return -1;
+        if (!u_ends_prg(path)) {
+            unsigned n = u_strlen(path);
+            if (n + 4u >= sizeof(path)) return -1;
+            path[n++] = '.'; path[n++] = 'p'; path[n++] = 'r'; path[n++] = 'g'; path[n] = '\0';
+        }
+    }
+
+    (void)argc;
+    return system1_run(path, argv, env);
+}
+
+static int run_segment(unsigned start, unsigned end, int* want_exit) {
+    char* argv[EXEC_ARG_CAP];
+    msh_redir_state_t redir;
+    unsigned argc = 0u;
+    unsigned i;
+    int rc;
+
+    if (start >= end) return -1;
+    msh_redir_init(&redir);
+    for (i = start; i < end && argc < EXEC_ARG_CAP - 1u; ++i) {
+        if (u_streq(g_tokens[i], ">") || u_streq(g_tokens[i], ">>") ||
+            u_streq(g_tokens[i], "2>") || u_streq(g_tokens[i], "2>>") ||
+            u_streq(g_tokens[i], "<")) {
+            if (i + 1u >= end || msh_redir_apply(&redir, g_tokens[i], g_tokens[i+1u]) < 0) {
+                msh_redir_restore(&redir);
+                u_err("msh: redirect failed\n");
+                return 1;
+            }
+            ++i;
+            continue;
+        }
+        if (g_token_glob[i]) (void)expand_one(g_tokens[i], argv, &argc);
+        else argv[argc++] = g_tokens[i];
+    }
+    argv[argc] = 0;
+    if (argc == 0u) {
+        msh_redir_restore(&redir);
+        return 0;
+    }
+    if (u_streq(argv[0], "exit") || u_streq(argv[0], "logout")) {
+        unsigned status = argc > 1u ? parse_uint(argv[1], 256u) : 0u;
+        if (argc > 2u || status > 255u) {
+            u_err("msh: exit: expected status 0..255\n");
+            msh_redir_restore(&redir);
+            return 2;
+        }
+        *want_exit = 1;
+        msh_redir_restore(&redir);
+        return (int)status;
+    }
+    if (u_streq(argv[0], "cd")) {
+        const char* dir = (argc > 1u) ? argv[1] : (g_logged_on ? g_user.home : "/");
+        if (argc > 2u) {
+            u_err("msh: cd: too many arguments\n");
+            rc = 1;
+        } else if (chdir(dir) < 0) {
+            u_err("msh: cd failed\n");
+            rc = 1;
+        } else rc = 0;
+        msh_redir_restore(&redir);
+        return rc;
+    }
+
+    rc = run_external((int)argc, argv);
+    msh_redir_restore(&redir);
+    if (rc < 0) {
+        u_err("msh: command not found or failed: ");
+        u_err(argv[0]);
+        u_err("\n");
+        return 127;
+    }
+    return rc;
+}
+
+static int execute_tokens(int count, int* want_exit) {
+    unsigned start = 0u;
+    int last = 0;
+    int should_run = 1;
+
+    while (start < (unsigned)count) {
+        unsigned end = start;
+        const char* op = 0;
+
+        while (end < (unsigned)count &&
+               !u_streq(g_tokens[end], ";") &&
+               !u_streq(g_tokens[end], "&&") &&
+               !u_streq(g_tokens[end], "||")) ++end;
+
+        if (end == start) {
+            u_err("msh: syntax error near operator\n");
+            return 2;
+        }
+
+        if (should_run) {
+            last = run_segment(start, end, want_exit);
+            if (*want_exit) return last;
+        }
+
+        if (end >= (unsigned)count) break;
+        op = g_tokens[end];
+        if (end + 1u >= (unsigned)count) {
+            u_err("msh: trailing operator\n");
+            return 2;
+        }
+
+        if (u_streq(op, "&&")) should_run = (last == 0);
+        else if (u_streq(op, "||")) should_run = (last != 0);
+        else should_run = 1;
+
+        start = end + 1u;
+    }
+
+    return last;
+}
+
+/* Scripts and the interactive shell use exactly the same command parser.
+ * Read bounded lines, handle CRLF and final lines without newline. Never
+ * execute a truncated line. No interactive history writes in batch mode. */
+static int run_line(const char* line, int* want_exit) {
+    int count = parse_line(line);
+    if (count < 0) { u_err("msh: syntax error or line too complex\n"); return 2; }
+    if (!count) return 0;
+    return execute_tokens(count, want_exit);
+}
+
+static int run_script(const char* path, int optional, int* want_exit) {
+    char line[LINE_CAP], chunk[256];
+    unsigned len = 0u;
+    int fd = open(path, O_RDONLY), n, i, rc = 0;
+    if (fd < 0) {
+        if (optional) return 0;
+        u_err("msh: cannot open script: "); u_err(path); u_err("\n");
+        return 1;
+    }
+    while ((n = read(fd, chunk, sizeof(chunk))) > 0) {
+        for (i = 0; i < n; ++i) {
+            char ch = chunk[i];
+            if (ch == '\r') continue;
+            if (ch == '\n') {
+                line[len] = 0;
+                if (len) rc = run_line(line, want_exit);
+                len = 0u;
+                if (*want_exit) goto done;
+            } else {
+                if (ch == 0 || len + 1u >= sizeof(line)) {
+                    u_err("msh: invalid or overlong script line\n");
+                    rc = 2; goto done;
+                }
+                line[len++] = ch;
+            }
+        }
+    }
+    if (n < 0) { u_err("msh: script read failed\n"); rc = 1; }
+    else if (len) { line[len] = 0; rc = run_line(line, want_exit); }
+done:
+    (void)close(fd);
+    return rc;
+}
+
+int main(int argc, char** argv, char** envp) {
+    char line[LINE_CAP];
+    int n, rc, want_exit = 0, login = 0;
+    unsigned e;
+
+    load_config();
+    g_logged_on = user_info(&g_user) == 0;
+    for (e = 0u; envp && envp[e]; ++e)
+        if (u_streq(envp[e], "TTY=ttyS0")) g_serial = 1u;
+    if (g_logged_on) {
+        /* Separate history for every user and terminal. */
+        if (u_join3(g_history_file, sizeof(g_history_file), g_user.home,
+                    "/", g_serial ? "histser" : "history") != 0)
+            g_history_file[0] = 0;
+    }
+    if (argc == 3 && u_streq(argv[1], "-c")) return run_line(argv[2], &want_exit);
+    if (argc == 2 && !u_streq(argv[1], "--login"))
+        return run_script(argv[1], 0, &want_exit);
+    if (argc == 2 && u_streq(argv[1], "--login")) login = 1;
+    else if (argc != 1) {
+        u_err("usage: msh [script.msh | -c command]\n"); return 2;
+    }
+
+    load_hostname();
+    load_history();
+    if (login) {
+        u_puts("\nSystem/1 MultiShell (MSh)\n");
+        if (g_logged_on) {
+            u_puts("Welcome, "); u_puts(g_user.name); u_puts(".\n\n");
+        }
+        show_motd();
+        u_puts("\n");
+        rc = run_script("/etc/profile.msh", 1, &want_exit);
+        if (want_exit) return rc;
+        if (g_logged_on) {
+            char profile[PATH_CAP];
+            if (u_join3(profile, sizeof(profile), g_user.home, "/", "login.msh") == 0) {
+                rc = run_script(profile, 1, &want_exit);
+                if (want_exit) return rc;
+            }
+        }
+    } else if (g_banner != 0u) {
+        u_puts(SMU_NAME " - MultiShell (MSh)\n");
+    }
+
+    for (;;) {
+        print_prompt();
+        n = read_line(line, sizeof(line));
+        if (n < 0) { u_err("msh: input failed\n"); return 1; }
+        if (!n) continue;
+        append_history(line);
+        history_mem_push(line);
+        want_exit = 0;
+        rc = run_line(line, &want_exit);
+        if (want_exit) return rc;
+    }
+}
+ || line[i + 1u] == 96)) {
                 ++i;
                 if (line[i] == '\0') return -2;
                 c = line[i++];
