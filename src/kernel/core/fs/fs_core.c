@@ -672,6 +672,7 @@ static void perm_value(const char*path,uint32_t type,system1_file_perm_t*out){
         out->uid = 0u; out->gid = group_core_gid(0u);
         while (path[n]) ++n;
         out->mode = dir ? 0500u : (n >= 4u && fs_streq_local(path + n - 4u, ".prg")) ? 0500u : 0400u;
+        if (mount_core_writable(path)) out->mode |= 0200u;
         return;
     }
     if(r){*out=r->value;return;}
@@ -733,11 +734,13 @@ static int perm_record(const char*path,const system1_file_perm_t*value){
 }
 static int perm_new(const char*path,uint32_t mode){
     system1_file_perm_t v;
+    if (mount_core_contains(path)) return FS_OK;
     if(!perms_ready)return process_core_current()->uid==0u?FS_OK:FS_ERR_ACCESS;
     v.uid=process_core_current()->uid;v.gid=group_core_gid(v.uid);v.mode=mode;
     return perm_record(path,&v);
 }
 static int perm_remove(const char*path){
+    if (mount_core_contains(path)) return FS_OK;
     perm_record_t*r=perm_find(path,0);if(!r)return FS_OK;
     password_wipe(r,sizeof(*r));if(perm_save()!=FS_OK){perms_ready=0;return FS_ERR_INVALID;}return FS_OK;
 }
@@ -768,7 +771,11 @@ int fs_core_access(const char*path,uint32_t bits){
     char resolved[FS_PATH_CAP];fs_stat_t st;int rc=perm_resolve(path,resolved,&st);
     if(rc!=FS_OK)return rc;
     if(!perm_walk(resolved,bits,0))return FS_ERR_ACCESS;
-    if ((bits & 2u) && mount_core_contains(resolved)) return FS_ERR_READ_ONLY;
+    if (bits & 2u) {
+        if (mount_core_contains(resolved)) {
+            if (!mount_core_writable(resolved)) return FS_ERR_READ_ONLY;
+        } else if (!pseudo_fs_is_path(resolved) && !fs_core_is_writable()) return FS_ERR_ACCESS;
+    }
     return FS_OK;
 }
 int fs_core_chmod(const char*path,uint32_t mode){
@@ -795,7 +802,7 @@ int fs_core_chown(const char*path,uint32_t uid,uint32_t gid){
     return perm_record(resolved,&v);
 }
 
-int fs_core_mount(const char* device, const char* path) {
+int fs_core_mount(const char* device, const char* path, int writable) {
     char full[FS_PATH_CAP];
     int rc;
     if (process_core_current()->uid != 0u) return FS_ERR_ACCESS;
@@ -803,7 +810,7 @@ int fs_core_mount(const char* device, const char* path) {
     if (fs_path_under(device, "/dev") && device[4] == '/') device += 5;
     rc = fs_core_normalize_path(fs_core_get_cwd_path(), path, full, sizeof(full));
     if (rc != FS_OK) return rc;
-    return mount_core_add(device, full);
+    return mount_core_add(device, full, writable);
 }
 
 int fs_core_umount(const char* path) {
@@ -890,8 +897,7 @@ uint8_t fs_core_has_pending_changes(void) {
 }
 
 int fs_core_shutdown(uint8_t write_changes) {
-    (void)write_changes;
-    return FS_OK;
+    return write_changes ? mount_core_flush_all() : FS_OK;
 }
 
 const char* fs_core_get_cwd_path(void) {

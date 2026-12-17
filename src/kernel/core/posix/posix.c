@@ -97,11 +97,6 @@ int posix_access(const char* path, uint32_t mode) {
         return 0;
     }
 
-    if ((mode & 2u) != 0u && fs_core_is_writable() == 0u) {
-        return -POSIX_EACCES;
-    }
-
-    /* A writable mode still requires a writable filesystem. */
     return 0;
 }
 
@@ -147,25 +142,15 @@ int posix_ioctl(int fd, uint32_t request, uint32_t arg) {
 }
 
 int posix_sync(void) {
-    /*
-     * Current System/1 backends are already synchronous:
-     * FAT12 commits writes immediately, RAMFS has no backing store,
-     * and ISO9660 is read-only. Keep the syscall as the stable API for
-     * future block caches/writeback.
-     */
-    return 0;
+    /* File data is synchronous; persist any FAT32 allocation hints. */
+    return posix_fs_to_errno(fs_core_shutdown(1u));
 }
 
 int posix_reboot(uint32_t how) {
-    if (how == 0u) {
-        signal_raise(HW_RESET);
-        return 0;
-    }
-    if (how == 1u) {
-        signal_raise(HW_PWR_DOWN);
-        return 0;
-    }
-    return -POSIX_EINVAL;
+    if (how != 0u && how != 1u) return -POSIX_EINVAL;
+    (void)posix_sync();
+    signal_raise(how == 0u ? HW_RESET : HW_PWR_DOWN);
+    return 0;
 }
 
 int posix_unlink(const char* path) {

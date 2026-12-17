@@ -55,6 +55,11 @@ jobs:
           python3 tools/tests/qemu_process_smoke.py --mode mount
           python3 tools/tests/qemu_process_smoke.py --mode fat
 
+      - name: Test writable FAT volumes, disk-full rollback and on-disk consistency
+        run: |
+          python3 tools/tests/qemu_process_smoke.py --mode write
+          python3 tools/tests/qemu_process_smoke.py --mode fat-write
+
       - name: Ensure removing vga.mod disables video driver
         if: success() || failure()
         run: python3 tools/tests/qemu_process_smoke.py --mode no-vga
@@ -68,6 +73,8 @@ jobs:
           python3 tools/tests/qemu_process_smoke.py --mode process
           python3 tools/tests/qemu_process_smoke.py --mode mount
           python3 tools/tests/qemu_process_smoke.py --mode fat
+          python3 tools/tests/qemu_process_smoke.py --mode write
+          python3 tools/tests/qemu_process_smoke.py --mode fat-write
 
       - name: Verify portable kernel boundaries
         if: always()

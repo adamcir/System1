@@ -178,8 +178,8 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
     if (nr == SYS_MOUNT || nr == SYS_UMOUNT) {
         int rc;
         if (process_core_current()->uid != 0u) return -POSIX_EPERM;
-        if (!user_path(a0) || (nr == SYS_MOUNT && !user_path(a1))) return -POSIX_EINVAL;
-        rc = nr == SYS_MOUNT ? fs_core_mount((const char*)(uintptr_t)a0, (const char*)(uintptr_t)a1) :
+        if (!user_path(a0) || (nr == SYS_MOUNT && (!user_path(a1) || a2 > 1u))) return -POSIX_EINVAL;
+        rc = nr == SYS_MOUNT ? fs_core_mount((const char*)(uintptr_t)a0, (const char*)(uintptr_t)a1, (int)a2) :
                                fs_core_umount((const char*)(uintptr_t)a0);
         return -fs_core_to_errno(rc);
     }

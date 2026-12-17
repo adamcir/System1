@@ -60,7 +60,8 @@ Extended/logical partitions, GPT and HDD boot are pending. Prepared swap areas
 can use the registered sector devices.
 
 Root can attach up to four FAT12, FAT16 or FAT32 volumes from ATA devices or partitions, at
-existing directories under `/mnt`. Secondary mounts are read-only and root-only.
+existing directories under `/mnt`. Secondary mounts are root-only and read-only by default. `mount -w` enables
+writes on FAT12/FAT16/FAT32 primary ATA partitions.
 The boot images include `/mnt/disk` and `/mnt/disk2`. Open files, working
 directories and demand-paged executables keep their mounts busy until released.
 
@@ -73,14 +74,30 @@ umount /mnt/disk2
 umount /mnt/disk
 ```
 
-Writable secondary volumes and additional filesystem types are pending. FAT16 and FAT32 support reading directories, long names within the existing name limits, fragmented files, and running SPRG programs.
+Writable mounts support creating, replacing, appending, truncating and deleting
+8.3 files, creating/removing directories, and sparse writes. Long names can be
+read; creating or modifying long-name entries is pending. Replacing a file
+allocates a new chain before publishing it, so it requires free space for the
+new contents. The existing floppy writer retains its 4 KiB write limit.
+Open files and running SPRG images are protected from incompatible mutations.
+
+```sh
+mount -w /dev/ata0p1 /mnt/disk
+mkdir /mnt/disk/notes
+write /mnt/disk/notes/hello.txt "Hello System/1"
+sync
+umount /mnt/disk
+```
+
+FAT16 and FAT32 retain read-only support for fragmented files, long names
+within the existing name limits, and running SPRG programs.
 
 Run `make partition-check` for host MBR tests and
 `python3 tools/tests/qemu_process_smoke.py --mode disk` after `make all`
 for the QEMU partition discovery and read-boundary test.
 Use `make all WITH_TESTS=1` and `python3 tools/tests/qemu_process_smoke.py --mode mount`
 for simultaneous mounts, busy unmounts and executing a SPRG from an ATA partition.
-Use `--mode fat` to exercise a mixed FAT16/FAT32 disk with fragmented files, high FAT32 clusters and an active non-default FAT copy.
+Use `--mode fat` to exercise a mixed FAT16/FAT32 disk with fragmented files, high FAT32 clusters and an active non-default FAT copy. Use `--mode write` and `--mode fat-write` for writable operations, disk-full rollback and host-side `fsck.fat` validation.
 
 ## Requirements on x86_64 Hosts
 

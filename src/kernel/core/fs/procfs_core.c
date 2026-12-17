@@ -76,10 +76,10 @@ static uint32_t proc_build(uint32_t which, char* buf, uint32_t cap) {
         proc_text(&w, fs_core_root_type()); proc_char(&w, '\n');
         for (unsigned i = 0; i < MOUNT_CAP; ++i) {
             const char *device, *path;
-            unsigned bits;
-            if (!mount_core_info(i, &device, &path, &bits)) continue;
+            unsigned bits; int writable;
+            if (!mount_core_info(i, &device, &path, &bits, &writable)) continue;
             proc_text(&w, device); proc_char(&w, ' ');
-            proc_text(&w, path); proc_text(&w, " ro fat");
+            proc_text(&w, path); proc_text(&w, writable ? " rw fat" : " ro fat");
             proc_num(&w, bits); proc_char(&w, '\n');
         }
     }

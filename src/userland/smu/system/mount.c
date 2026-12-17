@@ -13,7 +13,8 @@ int main(int argc, char** argv) {
         close(fd);
         return n < 0;
     }
-    if (argc != 3) { u_err("usage: mount [device path]\n"); return 1; }
-    if (mount(argv[1], argv[2]) < 0) { perror("mount"); return 1; }
+    int rw = argc == 4 && u_streq(argv[1], "-w");
+    if (argc != 3 && !rw) { u_err("usage: mount [-w] [device path]\n"); return 1; }
+    if ((rw ? mount_rw(argv[2], argv[3]) : mount(argv[1], argv[2])) < 0) { perror("mount"); return 1; }
     return 0;
 }

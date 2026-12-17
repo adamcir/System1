@@ -76,7 +76,7 @@ typedef struct {
 
 #define FS_ERR_ACCESS -9
 #define FS_ERR_BUSY -10
-int fs_core_mount(const char* device, const char* path);
+int fs_core_mount(const char* device, const char* path, int writable);
 int fs_core_umount(const char* path);
 int fs_core_init(void);
 int fs_core_store_shadow(const void* data,uint32_t size);

@@ -280,6 +280,11 @@ int mount(const char* device, const char* path) {
         (uint32_t)(uintptr_t)path, 0u, 0u));
 }
 
+int mount_rw(const char* device, const char* path) {
+    return posix_result(system1_syscall(SYS_MOUNT, (uint32_t)(uintptr_t)device,
+        (uint32_t)(uintptr_t)path, 1u, 0u));
+}
+
 int umount(const char* path) {
     return posix_result(system1_syscall(SYS_UMOUNT, (uint32_t)(uintptr_t)path, 0u, 0u, 0u));
 }

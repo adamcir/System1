@@ -103,6 +103,18 @@ static int partition_write(block_device_t* dev, uint32_t lba, uint32_t count, co
     return block_core_write(part->parent, part->first_lba + lba, count, buffer);
 }
 
+int block_core_is_partition(const block_device_t* dev) {
+    return dev && dev->read == partition_read;
+}
+
+static const block_device_t* whole_disk(const block_device_t* dev) {
+    return block_core_is_partition(dev) ? ((const partition_t*)dev->ctx)->parent : dev;
+}
+
+int block_core_same_disk(const block_device_t* a, const block_device_t* b) {
+    return a && b && whole_disk(a) == whole_disk(b);
+}
+
 static int mbr_extended(uint8_t type) {
     return type == 0x05u || type == 0x0fu || type == 0x85u;
 }

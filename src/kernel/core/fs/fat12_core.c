@@ -33,6 +33,7 @@ typedef struct {
     uint32_t size;
     uint32_t flags;
     uint32_t read_cluster, read_index;
+    uint32_t entry_lba, entry_offset;
     fat_chain_walk_t read_walk;
     char path[FS_PATH_CAP];
 } fat12_open_file_t;
@@ -45,6 +46,8 @@ struct fat12_volume {
     uint32_t first_fat_lba;
     uint32_t reserved_cluster;
     uint8_t fat_bits;
+    uint8_t fat_mirrored, secondary_rw, write_failed, fsinfo_dirty;
+    uint32_t fsinfo_sector, backup_fsinfo, free_clusters, next_free;
     char names[FAT12_NAME_SLOTS][FS_NAME_CAP];
     char cwd[FS_PATH_CAP];
     uint32_t cwd_cluster;
@@ -754,6 +757,7 @@ static uint32_t fat12_dev_total_clusters(const fat12_bpb_t* bpb, block_device_t*
         return 0u;
     }
 
+    if (volume->dev == dev && volume->fat_bits == 12u) return volume->cluster_count;
     data_lba = bpb->root_dir_lba + bpb->root_dir_sectors;
     if (dev->sector_count <= data_lba) {
         return 0u;
@@ -1699,6 +1703,8 @@ static int fat_mount_volume(block_device_t* dev, int allow_large_fat) {
     fat12_bpb_t bpb;
     uint32_t total, data, clusters, fat_size, root_cluster = 0u;
     uint32_t first_fat, reserved_cluster, needed_bytes;
+    uint32_t fsinfo = 0u, backup_info = 0u;
+    int mirrored = 1;
     uint16_t fat16;
     uint8_t bits;
     int rc = block_core_read(dev, 0u, 1u, g_fat12_sector);
@@ -1737,7 +1743,14 @@ static int fat_mount_volume(block_device_t* dev, int allow_large_fat) {
         needed_bytes = (clusters + 2u) * 4u;
         if (root_cluster < 2u || root_cluster >= reserved_cluster ||
             root_cluster - 2u >= clusters) return FS_ERR_INVALID;
+        uint32_t info = fat12_le16(sector + 48u), backup = fat12_le16(sector + 50u);
+        if (info && info < bpb.reserved_sectors) {
+            fsinfo = info;
+            if (backup && backup < bpb.reserved_sectors && info < bpb.reserved_sectors - backup)
+                backup_info = backup + info;
+        }
         if (flags & 0x80u) {
+            mirrored = 0;
             unsigned active = flags & 0x0fu;
             if (active >= bpb.fat_count) return FS_ERR_INVALID;
             first_fat += active * fat_size;
@@ -1760,6 +1773,14 @@ static int fat_mount_volume(block_device_t* dev, int allow_large_fat) {
     volume->first_fat_lba = first_fat;
     volume->reserved_cluster = reserved_cluster;
     volume->fat_bits = bits;
+    volume->fat_mirrored = (uint8_t)mirrored;
+    volume->secondary_rw = 0u;
+    volume->write_failed = 0u;
+    volume->fsinfo_dirty = 0u;
+    volume->fsinfo_sector = fsinfo;
+    volume->backup_fsinfo = backup_info;
+    volume->free_clusters = 0xffffffffu;
+    volume->next_free = 2u;
     volume->dev = dev;
     volume->cwd[0] = '/';
     volume->cwd[1] = '\0';
@@ -1820,25 +1841,34 @@ static uint32_t fat12_cluster_to_lba(uint32_t cluster) {
     return volume->bpb.root_dir_lba + volume->bpb.root_dir_sectors + (cluster - 2u) * (uint32_t)volume->bpb.sectors_per_cluster;
 }
 
-static uint32_t fat12_get_next_cluster(uint32_t cluster) {
+static int fat_read_entry(uint32_t cluster, uint32_t* value) {
     uint32_t offset, next;
     uint8_t sec_buf[512];
-    if (!fat12_valid_cluster(cluster)) return 0u;
+    if (!fat12_valid_cluster(cluster)) return FS_ERR_INVALID;
     if (volume->fat_bits == 12u) offset = cluster + cluster / 2u;
     else if (volume->fat_bits == 16u) offset = cluster * 2u;
     else offset = cluster * 4u;
     uint32_t sector = volume->first_fat_lba + offset / 512u;
     uint32_t pos = offset % 512u;
-    if (block_core_read(volume->dev, sector, 1u, sec_buf) != FS_OK) return 0u;
+    int rc = block_core_read(volume->dev, sector, 1u, sec_buf);
+    if (rc != FS_OK) return rc;
     if (volume->fat_bits == 12u) {
         if (pos == 511u) {
             next = sec_buf[pos];
-            if (block_core_read(volume->dev, sector + 1u, 1u, sec_buf) != FS_OK) return 0u;
+            rc = block_core_read(volume->dev, sector + 1u, 1u, sec_buf);
+            if (rc != FS_OK) return rc;
             next |= (uint32_t)sec_buf[0] << 8;
         } else next = fat12_le16(sec_buf + pos);
         next = (cluster & 1u) ? next >> 4 : next & 0xfffu;
     } else if (volume->fat_bits == 16u) next = fat12_le16(sec_buf + pos);
     else next = fat12_le32(sec_buf + pos) & 0x0fffffffu;
+    *value = next;
+    return FS_OK;
+}
+
+static uint32_t fat12_get_next_cluster(uint32_t cluster) {
+    uint32_t next;
+    if (fat_read_entry(cluster, &next) != FS_OK) return 0u;
     return next >= volume->reserved_cluster + 8u ? FAT_CHAIN_END : next;
 }
 
@@ -2157,7 +2187,10 @@ static int fat12_change_dir(const char* path) {
     return FS_OK;
 }
 
+#include "fat_write.inc"
+
 static int fat12_make_dir(const char* path) {
+    if (volume->secondary_rw) return fat_rw_mkdir(path);
     if (volume->fat_bits != 12u || volume->dev == 0 || volume->dev->write == 0) {
         return FS_ERR_READ_ONLY;
     }
@@ -2241,6 +2274,7 @@ static int fat12_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
         return FS_ERR_INVALID;
     }
 
+    if (volume->secondary_rw) return fat_rw_open(path, flags, out_node_id);
     mode = flags & FS_O_RDWR;
     if (volume->fat_bits != 12u && (flags & (FS_O_WRONLY | FS_O_CREAT | FS_O_TRUNC | FS_O_APPEND)))
         return FS_ERR_READ_ONLY;
@@ -2446,6 +2480,7 @@ static int fat12_write(uint32_t node_id, uint32_t offset, const char* buffer, ui
         return FS_ERR_INVALID;
     }
 
+    if (volume->secondary_rw) return fat_rw_write(file, offset, buffer, size, out_written);
     mode = file->flags & FS_O_RDWR;
     if (mode != FS_O_WRONLY && mode != FS_O_RDWR) {
         return FS_ERR_READ_ONLY;
@@ -2586,6 +2621,7 @@ static int fat12_rmdir(const char* path) {
     uint32_t current, visited = 0u;
     fat12_entry_ref_t ref;
     int rc;
+    if (volume->secondary_rw) return fat_rw_remove(path, 1);
     if (volume->fat_bits != 12u || !volume->dev || !volume->dev->write || !path) return FS_ERR_READ_ONLY;
     if (fat12_streq(path, "/") || fat12_streq(path, volume->cwd))
         return FS_ERR_INVALID;
@@ -2640,6 +2676,7 @@ static int fat12_rmdir(const char* path) {
 static int fat12_unlink(const char* path) {
     uint32_t i;
     int rc;
+    if (volume->secondary_rw) return fat_rw_remove(path, 0);
 
     if (volume->fat_bits != 12u || volume->dev == 0 || volume->dev->write == 0) {
         return FS_ERR_READ_ONLY;

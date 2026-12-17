@@ -59,6 +59,19 @@ def run(name, args, mode):
         if mode == "process":
             send(b"/sbin/proctest.prg\r")
             until(b"PROC TEST PASS")
+        elif mode in ("write", "fat-write"):
+            start = cursor
+            send(b"/sbin/mounttest.prg rw\r")
+            until(b" > ", timeout=180)
+            if b"WRITE TEST PASS" not in log[start:cursor] or b"WRITE EXEC PASS" not in log[start:cursor]:
+                raise RuntimeError(f"{name}: writable mount test failed")
+            send(b"mount -w /dev/ata0p1 /mnt/disk\r")
+            until(b" > ")
+            send(b"mount\r")
+            until(b"ata0p1 /mnt/disk rw " + (b"fat32" if mode == "fat-write" else b"fat12"))
+            until(b" > ")
+            send(b"umount /mnt/disk\r")
+            until(b" > ")
         elif mode in ("mount", "fat"):
             start = cursor
             send(b"/sbin/mounttest.prg\r")
@@ -202,7 +215,7 @@ def fragment_file(volume, bits):
         fat_sectors = struct.unpack_from("<H", bpb, 22)[0] or struct.unpack_from("<I", bpb, 36)[0]
         data_lba = reserved + fats * fat_sectors + (root_entries * 32 + 511) // 512
         assert bpb[13] == 1
-        remote = total - data_lba + 1
+        remote = total - data_lba - 16
         width = bits // 8
         fmt = "<H" if bits == 16 else "<I"
         file.seek(reserved * 512 + remote * width)
@@ -219,7 +232,7 @@ def fragment_file(volume, bits):
                 file.write(struct.pack(fmt, next_cluster))
 
 
-def mount_drive(tmp, arch, mixed=False):
+def mount_drive(tmp, arch, mixed=False, writable=False):
     image = pathlib.Path(tmp) / "mount.img"
     # FAT32 needs at least 65525 data clusters; use 512-byte clusters.
     volumes = ((0, 2048, 131072, 32, b"Aa"), (2, 135168, 32768, 16, b"Bb")) if mixed else (
@@ -257,7 +270,7 @@ def mount_drive(tmp, arch, mixed=False):
             if index == 0:
                 echo = ROOT / "src/userland/build" / arch / "echo.prg"
                 subprocess.run(["mcopy", "-i", str(volume), str(echo), "::/echo.prg"], check=True)
-            if bits == 32:
+            if bits == 32 and not writable:
                 # Select FAT copy 1 and invalidate copy 0. A reader must honor
                 # the active FAT flag instead of silently using the first FAT.
                 with volume.open("r+b") as file:
@@ -273,16 +286,58 @@ def mount_drive(tmp, arch, mixed=False):
             disk.seek(start * 512)
             with volume.open("rb") as file:
                 shutil.copyfileobj(file, disk, 1024 * 1024)
-        # A primary partition with a BPB claiming sectors outside its extent.
         mbr[446 + 16 + 4] = 0x01
         struct.pack_into("<II", mbr, 446 + 16 + 8, 128, 100)
-        with (pathlib.Path(tmp) / "volume0.img").open("rb") as volume:
-            bad_bpb = volume.read(512)
         disk.seek(128 * 512)
-        disk.write(bad_bpb)
+        if writable:
+            # Leave less than 6 KiB free so a replacement fails after
+            # allocating part of the new chain. The old file must survive.
+            tiny = pathlib.Path(tmp) / "tiny.img"
+            with tiny.open("xb") as file:
+                file.truncate(100 * 512)
+            subprocess.run(["mkfs.fat", "-F", "12", "-s", "1", str(tiny)], check=True, stdout=subprocess.DEVNULL)
+            filler = pathlib.Path(tmp) / "tinyfill.bin"
+            filler.write_bytes(bytes(28000))
+            small = pathlib.Path(tmp) / "small.txt"
+            small.write_bytes(b"old")
+            subprocess.run(["mcopy", "-i", str(tiny), str(filler), "::/fill.bin"], check=True)
+            subprocess.run(["mcopy", "-i", str(tiny), str(small), "::/small.txt"], check=True)
+            disk.write(tiny.read_bytes())
+        else:
+            # BPB claiming sectors outside its partition extent.
+            with (pathlib.Path(tmp) / "volume0.img").open("rb") as volume:
+                disk.write(volume.read(512))
         disk.seek(0)
         disk.write(mbr)
     return ["-drive", f"file={image},format=raw,if=ide,index=0"]
+
+
+def check_written_disk(tmp):
+    image = pathlib.Path(tmp) / "mount.img"
+    expected = bytearray(i % 251 for i in range(6144))
+    expected[255] = ord("Z")
+    expected.extend(bytes(7000 - len(expected)))
+    expected.extend(b"XY")
+    with image.open("rb") as disk:
+        mbr = disk.read(512)
+        for index in (0, 1, 2):
+            start, count = struct.unpack_from("<II", mbr, 446 + index * 16 + 8)
+            volume = pathlib.Path(tmp) / f"verified{index}.img"
+            disk.seek(start * 512)
+            with volume.open("wb") as file:
+                remaining = count * 512
+                while remaining:
+                    data = disk.read(min(remaining, 1024 * 1024))
+                    if not data:
+                        raise RuntimeError("truncated disk image")
+                    file.write(data)
+                    remaining -= len(data)
+            subprocess.run(["fsck.fat", "-n", str(volume)], check=True)
+            extracted = pathlib.Path(tmp) / f"keep{index}.bin"
+            source = "::/small.txt" if index == 1 else "::/keep.bin"
+            subprocess.run(["mcopy", "-i", str(volume), source, str(extracted)], check=True)
+            if extracted.read_bytes() != (b"old" if index == 1 else expected):
+                raise RuntimeError("persisted file differs on host")
 
 
 def run_floppy(mode):
@@ -299,14 +354,16 @@ def run_floppy(mode):
             args += ["-boot", "a"] + swap_drives(tmp)
         elif mode == "disk":
             args += ["-boot", "a"] + partition_drive(tmp)
-        elif mode in ("mount", "fat"):
-            args += ["-boot", "a"] + mount_drive(tmp, "i386", mode == "fat")
+        elif mode in ("mount", "fat", "write", "fat-write"):
+            args += ["-boot", "a"] + mount_drive(tmp, "i386", mode in ("fat", "fat-write"), mode in ("write", "fat-write"))
         run(name, args, mode)
+        if mode in ("write", "fat-write"):
+            check_written_disk(tmp)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=("boot", "process", "no-vga", "vm", "disk", "mount", "fat"), default="process")
+    parser.add_argument("--mode", choices=("boot", "process", "no-vga", "vm", "disk", "mount", "fat", "write", "fat-write"), default="process")
     mode = parser.parse_args().mode
     if mode != "no-vga":
         for name, args in PROFILES:
@@ -318,9 +375,11 @@ if __name__ == "__main__":
             elif mode == "disk":
                 with tempfile.TemporaryDirectory() as tmp:
                     run(name, args + ["-boot", "d"] + partition_drive(tmp), mode)
-            elif mode in ("mount", "fat"):
+            elif mode in ("mount", "fat", "write", "fat-write"):
                 with tempfile.TemporaryDirectory() as tmp:
-                    run(name, args + ["-boot", "d"] + mount_drive(tmp, name, mode == "fat"), mode)
+                    run(name, args + ["-boot", "d"] + mount_drive(tmp, name, mode in ("fat", "fat-write"), mode in ("write", "fat-write")), mode)
+                    if mode in ("write", "fat-write"):
+                        check_written_disk(tmp)
             else:
                 run(name, args, mode)
     run_floppy(mode)

@@ -24,6 +24,8 @@ uint32_t block_core_device_count(void);
 block_device_t* block_core_device_at(uint32_t index, const char** name);
 /* Discover primary MBR partitions on a registered whole disk. */
 int block_core_scan_mbr(const char* name);
+int block_core_is_partition(const block_device_t* dev);
+int block_core_same_disk(const block_device_t* a, const block_device_t* b);
 int block_core_read(block_device_t* dev, uint32_t lba, uint32_t count, void* buffer);
 int block_core_write(block_device_t* dev, uint32_t lba, uint32_t count, const void* buffer);
 

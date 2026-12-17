@@ -47,20 +47,28 @@ static int cwd_busy(const char* path) {
 void mount_core_set_root(const vfs_driver_t* driver) { root = driver; }
 
 int mount_core_contains(const char* path) { return find_path(path) != 0; }
+int mount_core_writable(const char* path) {
+    mounted_volume_t* m = find_path(path);
+    return m && fat12_core_volume_writable(m->volume);
+}
 
-int mount_core_add(const char* device, const char* path) {
+int mount_core_add(const char* device, const char* path, int writable) {
     block_device_t* block = block_core_find_device(device);
     mounted_volume_t* spare = 0;
     fs_stat_t st;
     fat12_volume_t* volume;
     int rc;
-    /* The initial read-only mount namespace is reserved below /mnt. */
+    /* Foreign volumes are mounted below /mnt. */
     if (!root || !under(path, "/mnt") || !block ||
         device[0] != 'a' || device[1] != 't' || device[2] != 'a') return FS_ERR_INVALID;
+    if (writable && !block_core_is_partition(block)) return FS_ERR_READ_ONLY;
     for (unsigned i = 0; i < MOUNT_CAP; ++i) {
         if (!mounts[i].volume) { if (!spare) spare = &mounts[i]; continue; }
         if (mounts[i].block == block || under(path, mounts[i].path) ||
             under(mounts[i].path, path)) return FS_ERR_BUSY;
+        if (block_core_same_disk(mounts[i].block, block) &&
+            (!block_core_is_partition(mounts[i].block) || !block_core_is_partition(block)))
+            return FS_ERR_BUSY;
     }
     if (!spare) return FS_ERR_NO_SPACE;
     rc = root->stat(path, &st);
@@ -69,6 +77,9 @@ int mount_core_add(const char* device, const char* path) {
     if (cwd_busy(path)) return FS_ERR_BUSY;
     rc = fat12_core_create_volume(block, &volume);
     if (rc != FS_OK) return rc;
+    if (writable && (rc = fat12_core_enable_write(volume)) != FS_OK) {
+        fat12_core_destroy_volume(volume); return rc;
+    }
     unsigned device_len = length(device), path_len = length(path);
     for (unsigned i = 0; i <= device_len; ++i) spare->device[i] = device[i];
     for (unsigned i = 0; i <= path_len; ++i) spare->path[i] = path[i];
@@ -82,16 +93,29 @@ int mount_core_remove(const char* path) {
     mounted_volume_t* m = find_path(path);
     if (!m || length(path) != length(m->path)) return FS_ERR_NOT_FOUND;
     if (m->open_count || cwd_busy(path)) return FS_ERR_BUSY;
+    int rc = fat12_core_flush_volume(m->volume);
+    if (rc != FS_OK) return rc;
     fat12_core_destroy_volume(m->volume);
     m->volume = 0;
     return FS_OK;
 }
 
-int mount_core_info(unsigned index, const char** device, const char** path, unsigned* fat_bits) {
+int mount_core_flush_all(void) {
+    int result = FS_OK;
+    for (unsigned i = 0; i < MOUNT_CAP; ++i) {
+        if (!mounts[i].volume) continue;
+        int rc = fat12_core_flush_volume(mounts[i].volume);
+        if (rc != FS_OK) result = rc;
+    }
+    return result;
+}
+
+int mount_core_info(unsigned index, const char** device, const char** path, unsigned* fat_bits, int* writable) {
     if (index >= MOUNT_CAP || !mounts[index].volume) return 0;
     *device = mounts[index].device;
     *path = mounts[index].path;
     *fat_bits = fat12_core_volume_type(mounts[index].volume);
+    *writable = fat12_core_volume_writable(mounts[index].volume);
     return 1;
 }
 
@@ -153,7 +177,7 @@ static int routed_open(const char* path, uint32_t flags, uint32_t* node) {
     mounted_volume_t* m;
     const vfs_driver_t* d = path_driver(&path, &m);
     int rc;
-    if (m && (flags & (FS_O_WRONLY | FS_O_CREAT | FS_O_TRUNC | FS_O_APPEND)))
+    if (m && !fat12_core_volume_writable(m->volume) && (flags & (FS_O_WRONLY | FS_O_CREAT | FS_O_TRUNC | FS_O_APPEND)))
         rc = FS_ERR_READ_ONLY;
     else {
         rc = d->open(path, flags, node);
@@ -175,8 +199,12 @@ static int routed_read(uint32_t node, uint32_t offset, char* buffer, uint32_t ca
 }
 
 static int routed_write(uint32_t node, uint32_t offset, const char* buffer, uint32_t size, uint32_t* written) {
-    if (node >> MOUNT_SHIFT) return FS_ERR_READ_ONLY;
-    return root->write ? root->write(node, offset, buffer, size, written) : FS_ERR_READ_ONLY;
+    mounted_volume_t* m;
+    const vfs_driver_t* d = node_driver(&node, &m);
+    int rc = d && d->write && (!m || fat12_core_volume_writable(m->volume)) ?
+             d->write(node, offset, buffer, size, written) : FS_ERR_READ_ONLY;
+    fat12_core_select_volume(0);
+    return rc;
 }
 
 static int routed_size(uint32_t node, uint32_t* size) {
@@ -206,20 +234,33 @@ static int routed_close(uint32_t node) {
 }
 
 static int routed_mkdir(const char* path) {
-    if (find_path(path) || !root->make_dir) return FS_ERR_READ_ONLY;
-    return root->make_dir(path);
+    mounted_volume_t* m;
+    const vfs_driver_t* d = path_driver(&path, &m);
+    int rc = d->make_dir && (!m || fat12_core_volume_writable(m->volume)) ?
+             d->make_dir(path) : FS_ERR_READ_ONLY;
+    fat12_core_select_volume(0);
+    return rc;
 }
 
 static int routed_unlink(const char* path) {
-    if (find_path(path) || !root->unlink) return FS_ERR_READ_ONLY;
-    return root->unlink(path);
+    mounted_volume_t* m;
+    const vfs_driver_t* d = path_driver(&path, &m);
+    int rc = d->unlink && (!m || fat12_core_volume_writable(m->volume)) ?
+             d->unlink(path) : FS_ERR_READ_ONLY;
+    fat12_core_select_volume(0);
+    return rc;
 }
 
 static int routed_rmdir(const char* path) {
-    if (find_path(path) || !root->rmdir) return FS_ERR_READ_ONLY;
     for (unsigned i = 0; i < MOUNT_CAP; ++i)
         if (mounts[i].volume && under(mounts[i].path, path)) return FS_ERR_BUSY;
-    return root->rmdir(path);
+    if (find_path(path) && cwd_busy(path)) return FS_ERR_BUSY;
+    mounted_volume_t* m;
+    const vfs_driver_t* d = path_driver(&path, &m);
+    int rc = d->rmdir && (!m || fat12_core_volume_writable(m->volume)) ?
+             d->rmdir(path) : FS_ERR_READ_ONLY;
+    fat12_core_select_volume(0);
+    return rc;
 }
 
 int mount_core_pin_exec(uint32_t node) {

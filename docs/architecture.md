@@ -127,9 +127,18 @@ state and open-file table. Scratch buffers are shared by serialized filesystem
 operations. The kernel classifies FAT by data cluster count, validates its geometry against the partition size, and follows the selected FAT copy. FAT32 uses a cluster-chain root directory and 28-bit cluster numbers. File and directory traversal detects cycles and invalid or reserved clusters.
 
 Root can mount existing directories under `/mnt` via `mount`/`umount`; the
-current implementation exposes up to four read-only, root-only FAT12, FAT16 or FAT32 mounts.
+current implementation exposes up to four root-only FAT12, FAT16 or FAT32 mounts.
+They default to read-only; `mount -w` enables writes to primary ATA partitions.
+Whole-disk aliases cannot be mounted alongside their partitions.
 Unmount refuses volumes with open files (including executable image pins) or
 active process working directories. `/proc/mounts` lists the active mounts.
-The separate read-only policy avoids storing foreign volumes' permissions in
-the boot filesystem's path-based database until writable mount metadata is
-implemented.
+Foreign volume permissions are derived from mount mode and are root-only, so
+file creation and deletion never alter the boot filesystem's permission database.
+The secondary FAT writer updates the active FAT or all mirrored copies,
+changes directory entries after allocating and writing replacement chains,
+and frees old clusters after publication. Failed space allocation leaves the old
+file intact; ambiguous metadata I/O failures disable further writes on the
+volume. FAT32 free-space hints are invalidated before allocation changes and
+updated on sync/unmount. Directory chains can grow, except fixed FAT12/FAT16
+roots. Creation and mutation use 8.3 names; existing long-name entries remain
+readable. The implementation is synchronous and non-journaled.
