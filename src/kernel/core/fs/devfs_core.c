@@ -1,4 +1,5 @@
 #include "devfs.h"
+#include "pcspeaker.h"
 #include "tty.h"
 #include "display.h"
 #include "input.h"
@@ -196,6 +197,17 @@ static int disk_read(void* ctx, uint32_t off, char* out, uint32_t cap, uint32_t*
     }
     return FS_OK;
 }
+/* Two-byte little-endian frequency in Hz; zero stops playback. */
+static int speaker_write(void* ctx, uint32_t off, const char* data, uint32_t len, uint32_t* n) {
+    uint32_t hz;
+    (void)ctx; (void)off;
+    if (len != 2u) return FS_ERR_INVALID;
+    hz = (uint32_t)(uint8_t)data[0] | ((uint32_t)(uint8_t)data[1] << 8);
+    if (pcspeaker_play(hz) < 0) return FS_ERR_INVALID;
+    *n = 2u;
+    return FS_OK;
+}
+static const devfs_ops_t speaker_ops = {0, speaker_write, 0};
 static const devfs_ops_t null_ops = {null_read, discard_write, 0};
 static const devfs_ops_t zero_ops = {zero_read, discard_write, 0};
 static const devfs_ops_t tty_ops = {tty_read, tty_write, 0};
@@ -214,6 +226,7 @@ void devfs_init(void) {
     block_device_t* d = block_core_get_root_device();
     int display = display_has_driver(), serial = smod_serial_available();
     int input = input_has_driver(), rx = smod_serial_rx_available();
+    (void)devfs_register("pcspeaker", DEVFS_CHAR, 0u, &speaker_ops, 0);
     (void)devfs_register("null", DEVFS_CHAR, 0u, &null_ops, 0);
     (void)devfs_register("zero", DEVFS_CHAR, 0u, &zero_ops, 0);
     (void)devfs_register("kmsg", DEVFS_CHAR, 0u, &kmsg_ops, 0);
