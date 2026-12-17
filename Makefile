@@ -380,3 +380,13 @@ partition-check:
 	mkdir -p build/host-tests
 	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -Iinclude -Isrc/kernel/core/fs tools/tests/mbr_test.c src/kernel/core/fs/block_core.c -o build/host-tests/mbr
 	build/host-tests/mbr
+
+.PHONY: custom custom-32 custom-64
+
+custom: custom-32 custom-64
+
+custom-32:
+	$(MAKE) -C src/custom ARCH=i386
+
+custom-64:
+	$(MAKE) -C src/custom ARCH=x86_64

@@ -19,3 +19,8 @@ rootfs/*/etc/authseed
 !/media/cd/.gitkeep
 /media/floppy/*
 !/media/floppy/.gitkeep
+
+# Custom examples
+/src/custom/*
+!/src/custom/Makefile
+
