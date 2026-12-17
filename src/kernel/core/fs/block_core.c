@@ -1,9 +1,15 @@
 #include "block_core.h"
 
 static block_device_t* g_root_device = 0;
+typedef struct {
+    block_device_t* parent;
+    uint32_t first_lba;
+} partition_t;
+
 static struct {
     char name[BLOCK_DEVICE_NAME_CAP];
     block_device_t device;
+    partition_t partition;
 } devices[BLOCK_DEVICE_CAP];
 static uint32_t device_count;
 
@@ -74,4 +80,84 @@ int block_core_write(block_device_t* dev, uint32_t lba, uint32_t count, const vo
     }
 
     return dev->write(dev, lba, count, buffer);
+}
+
+block_device_t* block_core_device_at(uint32_t index, const char** name) {
+    if (index >= device_count) return 0;
+    if (name) *name = devices[index].name;
+    return &devices[index].device;
+}
+
+static uint32_t mbr_u32(const uint8_t* value) {
+    return (uint32_t)value[0] | (uint32_t)value[1] << 8 |
+           (uint32_t)value[2] << 16 | (uint32_t)value[3] << 24;
+}
+
+static int partition_read(block_device_t* dev, uint32_t lba, uint32_t count, void* buffer) {
+    partition_t* part = dev->ctx;
+    return block_core_read(part->parent, part->first_lba + lba, count, buffer);
+}
+
+static int partition_write(block_device_t* dev, uint32_t lba, uint32_t count, const void* buffer) {
+    partition_t* part = dev->ctx;
+    return block_core_write(part->parent, part->first_lba + lba, count, buffer);
+}
+
+static int mbr_extended(uint8_t type) {
+    return type == 0x05u || type == 0x0fu || type == 0x85u;
+}
+
+int block_core_scan_mbr(const char* name) {
+    block_device_t* parent = block_core_find_device(name);
+    uint8_t sector[512];
+    struct { uint32_t start, count; uint8_t type; } entries[4];
+    char names[4][BLOCK_DEVICE_NAME_CAP];
+    uint32_t len = 0, needed = 0;
+    if (!parent || parent->read == partition_read) return FS_ERR_INVALID;
+    while (name[len]) ++len;
+    if (len + 2u >= BLOCK_DEVICE_NAME_CAP) return FS_ERR_INVALID;
+    if (block_core_read(parent, 0u, 1u, sector) != FS_OK) return FS_ERR_INVALID;
+    if (sector[510] != 0x55u || sector[511] != 0xaau) return FS_ERR_NOT_FOUND;
+
+    /* Validate the complete table before publishing any partition. */
+    for (uint32_t i = 0; i < 4u; ++i) {
+        const uint8_t* entry = sector + 446u + i * 16u;
+        uint32_t start = mbr_u32(entry + 8u), count = mbr_u32(entry + 12u);
+        uint8_t type = entry[4];
+        entries[i].start = start;
+        entries[i].count = count;
+        entries[i].type = type;
+        if (type == 0xeeu) return FS_ERR_INVALID; /* GPT protective/hybrid MBR. */
+        if (entry[0] != 0u && entry[0] != 0x80u) return FS_ERR_INVALID;
+        if (!type) {
+            if (start || count) return FS_ERR_INVALID;
+            continue;
+        }
+        if (!start || !count || start >= parent->sector_count ||
+            count > parent->sector_count - start) return FS_ERR_INVALID;
+        for (uint32_t j = 0; j < i; ++j) {
+            if (entries[j].type && start < entries[j].start + entries[j].count &&
+                entries[j].start < start + count) return FS_ERR_INVALID;
+        }
+        if (mbr_extended(type)) continue;
+        for (uint32_t j = 0; j < len; ++j) names[i][j] = name[j];
+        names[i][len] = 'p';
+        names[i][len + 1u] = (char)('1' + i);
+        names[i][len + 2u] = 0;
+        if (block_core_find_device(names[i])) return FS_ERR_EXISTS;
+        ++needed;
+    }
+    if (needed > BLOCK_DEVICE_CAP - device_count) return FS_ERR_NO_SPACE;
+    for (uint32_t i = 0; i < 4u; ++i) {
+        partition_t* part;
+        block_device_t dev;
+        if (!entries[i].type || mbr_extended(entries[i].type)) continue;
+        part = &devices[device_count].partition;
+        part->parent = parent;
+        part->first_lba = entries[i].start;
+        dev = (block_device_t){512u, entries[i].count, part, partition_read,
+                              parent->write ? partition_write : 0};
+        (void)block_core_register_device(names[i], &dev);
+    }
+    return FS_OK;
 }

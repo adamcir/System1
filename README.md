@@ -48,6 +48,21 @@ System Load&Boot is the native BIOS bootloader family for System/1 and other sys
 
 SPRG v2 is the default and uses private demand-paged mappings, COW and opt-in swap. Build legacy SPRG v1 programs with `SPRG_VERSION=1`; v1 uses bounded low-address slots. Live swap controls: `swapon`, `swapoff`, `swapmove`, `swapstat`, `/proc/swaps`. See [Swap](docs/SWAP.md). The scheduler is single-CPU; general POSIX signals and pipelines are not supported. ISO account changes are volatile. FAT12 permissions are path-based with bounded metadata; access control is not a hardened sandbox. Passwordless default accounts are for trusted development. General HDD/SSD installation, networking and broad PC hardware support are not claimed here.
 
+## Disk devices
+
+The ATA SMOD detects up to four legacy IDE devices. The kernel scans their
+MBR tables at boot and registers primary partitions as `ata0p1`, `ata0p2`,
+etc., preserving the original partition numbers. `cat /proc/partitions`
+lists registered sector devices and their capacity in 512-byte sectors.
+Raw ATA disks and partitions below 4 GiB are available for read-only access
+under `/dev`. Larger devices remain available to the kernel sector interface.
+Extended/logical partitions, GPT, general filesystem mounting and HDD boot
+are pending. Prepared swap areas can use the registered sector devices.
+
+Run `make partition-check` for host MBR tests and
+`python3 tools/tests/qemu_process_smoke.py --mode disk` after `make all`
+for the QEMU partition discovery and read-boundary test.
+
 ## Requirements on x86_64 Hosts
 
 Install the tools required for building the kernel, System Multi Utils, floppy images, and SLB-based ISO outputs (GRUB tools are retained for independent Multiboot2 validation):

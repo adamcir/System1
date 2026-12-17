@@ -173,6 +173,7 @@ help:
 	@echo "  smod-32 / smod-64   Build native System Modules"
 	@echo "  smod-check          Validate native module files and format"
 	@echo "  check-modularity    Verify portable kernel source boundaries"
+	@echo "  partition-check     Validate MBR partition discovery and bounds"
 	@echo "  clean             Remove build directory"
 	@echo ""
 	@echo "Config:"
@@ -363,3 +364,9 @@ swap-check:
 	cc -std=c99 -O2 -Wall -Wextra -Iinclude -Isrc/kernel/core/fs -Isrc/kernel/core/mm -Isrc/kernel/core/posix -Isrc/kernel/core/usermode -Isrc/kernel/core/paging -Isrc/kernel/core/sprg tools/tests/user_vm_swap_test.c src/kernel/core/usermode/user_vm_core.c src/kernel/core/mm/swap_core.c src/kernel/core/fs/block_core.c -o build/host-tests/vm-swap
 	build/host-tests/vm-swap
 	python3 -m unittest discover -s tools/tests -p 'test_mkswap.py'
+
+.PHONY: partition-check
+partition-check:
+	mkdir -p build/host-tests
+	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -Iinclude -Isrc/kernel/core/fs tools/tests/mbr_test.c src/kernel/core/fs/block_core.c -o build/host-tests/mbr
+	build/host-tests/mbr

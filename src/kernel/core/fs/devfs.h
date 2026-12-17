@@ -2,7 +2,7 @@
 #define SYSTEM_DEVFS_H
 #include "fs_core.h"
 
-#define DEVFS_CAP 24u
+#define DEVFS_CAP 40u
 #define DEVFS_CHAR 0020000u
 #define DEVFS_BLOCK 0060000u
 #define DEVFS_TERMINAL 1u

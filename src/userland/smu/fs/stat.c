@@ -25,6 +25,7 @@ static const char* type_name(unsigned mode) {
     if (S_ISDIR(mode)) return "directory";
     if (S_ISREG(mode)) return "file";
     if (S_ISLNK(mode)) return "symlink";
+    if (S_ISBLK(mode)) return "block device";
     if (S_ISCHR(mode)) return "character device";
     return "unknown";
 }

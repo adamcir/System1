@@ -102,3 +102,18 @@ This is intentional. The live FAT12 allocator must never be able to reuse the
 sectors containing stage2. Stage2 also keeps the FAT12 root directory and the
 `/boot` directory in separate buffers; loading `/boot` must not overwrite
 the root-directory cache exported to the kernel.
+
+## ATA primary partitions
+
+After filesystem-stage SMOD activation, bootstrap scans each registered ATA
+whole disk for a valid MBR. The complete primary table is checked for its
+signature, boot indicators, in-range sectors and overlapping extents before
+any child devices are published. Protective/hybrid GPT tables are rejected;
+extended partition containers are skipped. The physical block device remains
+registered, and each primary partition uses a bounded offset view of it.
+
+The partition suffix preserves the slot in the table (p1 through p4).
+`/proc/partitions` lists the registered names and capacities in sectors.
+Root can read ATA raw devices and partitions below 4 GiB in `/dev`; their
+kernel sector interface can address the full LBA28 capacity. The raw device
+nodes are read-only. Filesystem mounting still uses the boot medium.

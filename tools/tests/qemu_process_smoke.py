@@ -1,4 +1,4 @@
-"""Run boot, process and VM tests on fresh images via serial Logon."""
+"""Run boot, process, VM and disk tests on fresh images via serial Logon."""
 import argparse
 import os
 import tempfile
@@ -6,6 +6,7 @@ import shutil
 import pathlib
 import selectors
 import subprocess
+import struct
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -57,6 +58,27 @@ def run(name, args, mode):
         if mode == "process":
             send(b"/sbin/proctest.prg\r")
             until(b"PROC TEST PASS")
+        elif mode == "disk":
+            start = cursor
+            send(b"cat /proc/partitions\r")
+            until(b" > ")
+            listing = log[start:cursor].splitlines()
+            for entry in (b"ata0 4096", b"ata0p1 2", b"ata0p3 4"):
+                if entry not in listing:
+                    raise RuntimeError(f"{name}: missing partition {entry!r}")
+            send(b"stat /dev/ata0p1\r")
+            until(b"Type: block device")
+            until(b"Size: 1024 bytes")
+            until(b" > ")
+            send(b"write /dev/ata0p1 refused\r")
+            until(b"write: cannot open ")
+            until(b" > ")
+            start = cursor
+            send(b"cat /dev/ata0p1\r")
+            until(b" > ")
+            data = log[start:cursor]
+            if b"A" * 512 + b"B" * 512 not in data or b"OUTSIDE_PARTITION" in data:
+                raise RuntimeError(f"{name}: partition read or bounds incorrect")
         elif mode == "vm":
             send(b"/sbin/vmtest.prg\r")
             start = cursor
@@ -122,6 +144,21 @@ def swap_drives(tmp):
     return args
 
 
+def partition_drive(tmp):
+    image = pathlib.Path(tmp) / "partition.img"
+    mbr = bytearray(512)
+    mbr[510:512] = b"\x55\xaa"
+    for index, start, count in ((0, 2048, 2), (2, 3072, 4)):
+        mbr[446 + index * 16 + 4] = 0x06
+        struct.pack_into("<II", mbr, 446 + index * 16 + 8, start, count)
+    with image.open("xb") as disk:
+        disk.write(mbr)
+        disk.truncate(4096 * 512)
+        disk.seek(2048 * 512)
+        disk.write(b"A" * 512 + b"B" * 512 + b"OUTSIDE_PARTITION")
+    return ["-drive", f"file={image},format=raw,if=ide,index=0"]
+
+
 def run_floppy(mode):
     with tempfile.TemporaryDirectory() as tmp:
         image = pathlib.Path(tmp) / "floppy.img"
@@ -130,14 +167,18 @@ def run_floppy(mode):
         if mode == "no-vga":
             subprocess.run(["mdel", "-i", str(image), "::/boot/modules/vga.mod"], check=True)
             name += "-no-vga"
-        run(name, ["qemu-system-i386", "-m", "4M", "-drive",
-                   f"file={image},format=raw,if=floppy"] +
-            (["-boot", "a"] + swap_drives(tmp) if mode == "vm" else []), mode)
+        args = ["qemu-system-i386", "-m", "4M", "-drive",
+                f"file={image},format=raw,if=floppy"]
+        if mode == "vm":
+            args += ["-boot", "a"] + swap_drives(tmp)
+        elif mode == "disk":
+            args += ["-boot", "a"] + partition_drive(tmp)
+        run(name, args, mode)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=("boot", "process", "no-vga", "vm"), default="process")
+    parser.add_argument("--mode", choices=("boot", "process", "no-vga", "vm", "disk"), default="process")
     mode = parser.parse_args().mode
     if mode != "no-vga":
         for name, args in PROFILES:
@@ -146,6 +187,9 @@ if __name__ == "__main__":
                     args = args.copy()
                     args[args.index("-m") + 1] = "16M"
                     run(name, args + ["-boot", "d"] + swap_drives(tmp), mode)
+            elif mode == "disk":
+                with tempfile.TemporaryDirectory() as tmp:
+                    run(name, args + ["-boot", "d"] + partition_drive(tmp), mode)
             else:
                 run(name, args, mode)
     run_floppy(mode)

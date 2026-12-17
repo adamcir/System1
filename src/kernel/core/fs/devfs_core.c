@@ -174,9 +174,12 @@ static uint32_t disk_visible_sectors;
 
 static int disk_size(void* ctx, uint32_t* size) {
     block_device_t* d = (block_device_t*)ctx;
-    if (!d || d->sector_size != 512u || disk_visible_sectors > 0xffffffffu / 512u)
-        return FS_ERR_INVALID;
-    *size = disk_visible_sectors * 512u; return FS_OK;
+    uint32_t sectors;
+    if (!d || d->sector_size != 512u) return FS_ERR_INVALID;
+    sectors = d == block_core_get_root_device() ? disk_visible_sectors : d->sector_count;
+    if (sectors > 0xffffffffu / 512u) return FS_ERR_INVALID;
+    *size = sectors * 512u;
+    return FS_OK;
 }
 static int disk_read(void* ctx, uint32_t off, char* out, uint32_t cap, uint32_t* got) {
     block_device_t* d = (block_device_t*)ctx;
@@ -229,4 +232,15 @@ void devfs_init(void) {
     if (d && d->read && d->sector_size == 512u && disk_visible_sectors &&
         disk_visible_sectors <= 0xffffffffu / 512u)
         (void)devfs_register(d->write ? "fd0" : "ram0", DEVFS_BLOCK, 0u, &disk_ops, d);
+    /* The current byte-offset ABI cannot represent disks >= 4 GiB.
+     * Their sector devices remain available to the kernel and /proc. */
+    block_device_t* floppy = block_core_find_device("fd0");
+    for (uint32_t i = 0u; i < block_core_device_count(); ++i) {
+        const char* name;
+        block_device_t* dev = block_core_device_at(i, &name);
+        uint32_t size;
+        if (dev == floppy || dev == d) continue;
+        if (disk_size(dev, &size) == FS_OK && size)
+            (void)devfs_register(name, DEVFS_BLOCK, 0u, &disk_ops, dev);
+    }
 }

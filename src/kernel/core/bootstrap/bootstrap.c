@@ -2,6 +2,7 @@
 
 #include "fs_core.h"
 #include "devfs.h"
+#include "block_core.h"
 #include "klog.h"
 #include "module.h"
 #include "posix.h"
@@ -21,6 +22,12 @@ int bootstrap_init(uint32_t boot_magic, uint32_t boot_info_ptr) {
     process_init();
     klog_info("system", "Copyright (c) 2026 Adam Cir (Adava), Adava Software, Adava Development.");
     klog_info("bootstrap", "Kernel Bootstrap started");
+    /* ATA modules are loaded before bootstrap; inspect fixed disks once. */
+    char disk_name[] = "ata0";
+    for (unsigned i = 0u; i < 4u; ++i) {
+        disk_name[3] = (char)('0' + i);
+        if (block_core_find_device(disk_name)) (void)block_core_scan_mbr(disk_name);
+    }
     devfs_init();
     syscall_init();
 

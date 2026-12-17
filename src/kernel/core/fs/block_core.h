@@ -6,7 +6,7 @@
 
 typedef struct block_device block_device_t;
 #define BLOCK_DEVICE_NAME_CAP 8u
-#define BLOCK_DEVICE_CAP 8u
+#define BLOCK_DEVICE_CAP 24u
 
 struct block_device {
     uint32_t sector_size;
@@ -21,6 +21,9 @@ block_device_t* block_core_get_root_device(void);
 int block_core_register_device(const char* name, const block_device_t* device);
 block_device_t* block_core_find_device(const char* name);
 uint32_t block_core_device_count(void);
+block_device_t* block_core_device_at(uint32_t index, const char** name);
+/* Discover primary MBR partitions on a registered whole disk. */
+int block_core_scan_mbr(const char* name);
 int block_core_read(block_device_t* dev, uint32_t lba, uint32_t count, void* buffer);
 int block_core_write(block_device_t* dev, uint32_t lba, uint32_t count, const void* buffer);
 

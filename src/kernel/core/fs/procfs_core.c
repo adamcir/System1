@@ -3,6 +3,7 @@
 #include "interrupts.h"
 #include "module.h"
 #include "usermode.h"
+#include "block_core.h"
 
 /* Small, bounded, dynamically generated /proc snapshots. */
 #define PROC_BUF_SIZE 640u
@@ -59,6 +60,15 @@ static uint32_t proc_build(uint32_t which, char* buf, uint32_t cap) {
             proc_num(&w, areas[i].used_pages * 4u); proc_char(&w, '\n');
         }
     }
+    if (which == 5u) {
+        proc_text(&w, "Device Sectors(512B)\n");
+        for (uint32_t i = 0; i < block_core_device_count(); ++i) {
+            const char* name;
+            block_device_t* dev = block_core_device_at(i, &name);
+            proc_text(&w, name); proc_char(&w, ' ');
+            proc_num(&w, dev->sector_count); proc_char(&w, '\n');
+        }
+    }
     if (cap) buf[w.len] = '\0';
     return w.len;
 }
@@ -66,7 +76,7 @@ static uint32_t proc_build(uint32_t which, char* buf, uint32_t cap) {
 int procfs_read(uint32_t which, uint32_t offset, char* out, uint32_t cap, uint32_t* read) {
     char snapshot[PROC_BUF_SIZE];
     uint32_t n, i;
-    if (which >= 5u || !out || !read) return FS_ERR_INVALID;
+    if (which >= 6u || !out || !read) return FS_ERR_INVALID;
     n = proc_build(which, snapshot, sizeof(snapshot));
     *read = 0u;
     if (offset >= n) return FS_OK;
@@ -77,7 +87,7 @@ int procfs_read(uint32_t which, uint32_t offset, char* out, uint32_t cap, uint32
 }
 int procfs_size(uint32_t which, uint32_t* out) {
     char snapshot[PROC_BUF_SIZE];
-    if (which >= 5u || !out) return FS_ERR_INVALID;
+    if (which >= 6u || !out) return FS_ERR_INVALID;
     *out = proc_build(which, snapshot, sizeof(snapshot));
     return FS_OK;
 }
