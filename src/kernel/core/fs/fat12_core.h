@@ -4,7 +4,11 @@
 #include "block_core.h"
 #include "vfs_core.h"
 
+typedef struct fat12_volume fat12_volume_t;
 int fat12_core_mount(block_device_t* dev);
+int fat12_core_create_volume(block_device_t* dev, fat12_volume_t** out);
+void fat12_core_select_volume(fat12_volume_t* volume);
+void fat12_core_destroy_volume(fat12_volume_t* volume);
 int fat12_core_pin_exec(uint32_t node_id);
 void fat12_core_unpin_exec(uint32_t node_id);
 int fat12_core_create_dir_in_image(uint8_t* image, uint32_t image_size, const char* path);

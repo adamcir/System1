@@ -33,7 +33,7 @@ CFLAGS := -ffreestanding -fno-pic -fno-pie -fno-stack-protector -nostdlib -nostd
 
 SMU_FS_COMMANDS := cat ls mkdir pwd rm touch ln readlink write stat
 SMU_CORE_COMMANDS := echo help history clear sleep true false
-SMU_SYSTEM_COMMANDS := kconfig reboot shutdown sync ps top kill killall renice spawn syslogon whoami id users useradd passwd hostname usermod admdo groupadd groups gpasswd chmod chown chgrp swapon swapoff swapmove swapstat
+SMU_SYSTEM_COMMANDS := kconfig reboot shutdown sync ps top kill killall renice spawn syslogon whoami id users useradd passwd hostname usermod admdo groupadd groups gpasswd chmod chown chgrp swapon swapoff swapmove swapstat mount umount
 SMU_EDITOR_COMMANDS := adatext
 SMU_DIAG_COMMANDS := bomb
 SMU_COMMANDS := $(SMU_FS_COMMANDS) $(SMU_CORE_COMMANDS) $(SMU_SYSTEM_COMMANDS) $(SMU_EDITOR_COMMANDS) $(SMU_DIAG_COMMANDS)
@@ -51,14 +51,14 @@ COMMON_OBJS := \
 	$(BUILD_DIR)/syscall.o \
 	$(BUILD_DIR)/errno.o
 USERLAND_OBJS := $(COMMON_OBJS) $(COMMAND_PRGS:.prg=.o) \
-	$(addprefix $(BUILD_DIR)/,msh.o redir.o init.o proctest.o vmtest.o)
+	$(addprefix $(BUILD_DIR)/,msh.o redir.o init.o proctest.o vmtest.o mounttest.o)
 
 .PHONY: all check clean smu sinit process-check bomb
 
 all: smu sinit
 smu: $(MSH_PRG) $(COMMAND_PRGS)
 sinit: $(BUILD_DIR)/init.prg
-process-check: $(BUILD_DIR)/proctest.prg $(if $(filter 2,$(SPRG_VERSION)),$(BUILD_DIR)/vmtest.prg)
+process-check: $(BUILD_DIR)/proctest.prg $(BUILD_DIR)/mounttest.prg $(if $(filter 2,$(SPRG_VERSION)),$(BUILD_DIR)/vmtest.prg)
 bomb: $(BUILD_DIR)/bomb.prg
 
 $(BUILD_DIR):
@@ -95,6 +95,9 @@ $(BUILD_DIR)/bomb.o: $(SMU_DIR)/diagnostics/bomb.c $(ROOT_DIR)/include/system1/w
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/proctest.o: tests/proctest.c | $(BUILD_DIR)
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
+
+$(BUILD_DIR)/mounttest.o: tests/mounttest.c | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/vmtest.o: tests/vmtest.c | $(BUILD_DIR)

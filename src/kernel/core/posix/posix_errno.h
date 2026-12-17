@@ -12,6 +12,7 @@
 #define POSIX_ENOEXEC 8
 #define POSIX_EBADF   9
 #define POSIX_EACCES  13
+#define POSIX_EBUSY  16
 #define POSIX_EEXIST  17
 #define POSIX_ENOTDIR 20
 #define POSIX_EISDIR  21

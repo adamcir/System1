@@ -58,6 +58,24 @@ def run(name, args, mode):
         if mode == "process":
             send(b"/sbin/proctest.prg\r")
             until(b"PROC TEST PASS")
+        elif mode == "mount":
+            start = cursor
+            send(b"/sbin/mounttest.prg\r")
+            until(b" > ", timeout=90)
+            if b"MOUNT TEST PASS" not in log[start:cursor] or b"MOUNT EXEC PASS" not in log[start:cursor]:
+                raise RuntimeError(f"{name}: mount test failed")
+            send(b"mount /dev/ata0p1 /mnt/disk\r")
+            until(b" > ")
+            send(b"mount\r")
+            until(b"ata0p1 /mnt/disk ro")
+            until(b" > ")
+            send(b"umount /mnt/disk\r")
+            until(b" > ")
+            start = cursor
+            send(b"mount\r")
+            until(b" > ")
+            if b"ata0p1 /mnt/disk ro" in log[start:cursor]:
+                raise RuntimeError(f"{name}: mount remained active")
         elif mode == "disk":
             start = cursor
             send(b"cat /proc/partitions\r")
@@ -159,6 +177,38 @@ def partition_drive(tmp):
     return ["-drive", f"file={image},format=raw,if=ide,index=0"]
 
 
+def mount_drive(tmp, arch):
+    image = pathlib.Path(tmp) / "mount.img"
+    sectors = 2880
+    mbr = bytearray(512)
+    mbr[510:512] = b"\x55\xaa"
+    with image.open("xb") as disk:
+        disk.truncate(8192 * 512)
+        for index, start, data in ((0, 2048, b"Aa"), (2, 5120, b"Bb")):
+            volume = pathlib.Path(tmp) / f"volume{index}.img"
+            volume.write_bytes(bytes(sectors * 512))
+            subprocess.run(["mkfs.fat", "-F", "12", str(volume)], check=True, stdout=subprocess.DEVNULL)
+            content = pathlib.Path(tmp) / "text.txt"
+            content.write_bytes(data)
+            subprocess.run(["mcopy", "-i", str(volume), str(content), "::/text.txt"], check=True)
+            if index == 0:
+                echo = ROOT / "src/userland/build" / arch / "echo.prg"
+                subprocess.run(["mcopy", "-i", str(volume), str(echo), "::/echo.prg"], check=True)
+            mbr[446 + index * 16 + 4] = 0x01
+            struct.pack_into("<II", mbr, 446 + index * 16 + 8, start, sectors)
+            disk.seek(start * 512)
+            disk.write(volume.read_bytes())
+        # A primary partition with a BPB claiming sectors outside its extent.
+        mbr[446 + 16 + 4] = 0x01
+        struct.pack_into("<II", mbr, 446 + 16 + 8, 128, 100)
+        bad_bpb = bytearray((pathlib.Path(tmp) / "volume0.img").read_bytes()[:512])
+        disk.seek(128 * 512)
+        disk.write(bad_bpb)
+        disk.seek(0)
+        disk.write(mbr)
+    return ["-drive", f"file={image},format=raw,if=ide,index=0"]
+
+
 def run_floppy(mode):
     with tempfile.TemporaryDirectory() as tmp:
         image = pathlib.Path(tmp) / "floppy.img"
@@ -173,12 +223,14 @@ def run_floppy(mode):
             args += ["-boot", "a"] + swap_drives(tmp)
         elif mode == "disk":
             args += ["-boot", "a"] + partition_drive(tmp)
+        elif mode == "mount":
+            args += ["-boot", "a"] + mount_drive(tmp, "i386")
         run(name, args, mode)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=("boot", "process", "no-vga", "vm", "disk"), default="process")
+    parser.add_argument("--mode", choices=("boot", "process", "no-vga", "vm", "disk", "mount"), default="process")
     mode = parser.parse_args().mode
     if mode != "no-vga":
         for name, args in PROFILES:
@@ -190,6 +242,9 @@ if __name__ == "__main__":
             elif mode == "disk":
                 with tempfile.TemporaryDirectory() as tmp:
                     run(name, args + ["-boot", "d"] + partition_drive(tmp), mode)
+            elif mode == "mount":
+                with tempfile.TemporaryDirectory() as tmp:
+                    run(name, args + ["-boot", "d"] + mount_drive(tmp, name), mode)
             else:
                 run(name, args, mode)
     run_floppy(mode)

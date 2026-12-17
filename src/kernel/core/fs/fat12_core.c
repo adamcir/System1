@@ -1,4 +1,5 @@
 #include "fat12_core.h"
+#include "mm_core.h"
 
 #define FAT12_ATTR_VOLUME_ID 0x08u
 #define FAT12_ATTR_DIRECTORY 0x10u
@@ -31,23 +32,30 @@ typedef struct {
     char path[FS_PATH_CAP];
 } fat12_open_file_t;
 
-static block_device_t* g_fat12_dev = 0;
-static fat12_bpb_t g_fat12;
-static char g_fat12_names[FAT12_NAME_SLOTS][FS_NAME_CAP];
-static char g_fat12_cwd[FS_PATH_CAP];
-static uint32_t g_fat12_cwd_cluster = 0u;
+struct fat12_volume {
+    block_device_t* dev;
+    fat12_bpb_t bpb;
+    uint32_t cluster_count;
+    char names[FAT12_NAME_SLOTS][FS_NAME_CAP];
+    char cwd[FS_PATH_CAP];
+    uint32_t cwd_cluster;
+    fat12_open_file_t open_files[FAT12_OPEN_FILE_CAP];
+};
+
+static fat12_volume_t root_volume;
+static fat12_volume_t* volume = &root_volume;
+/* VFS operations are serialized on the single CPU; scratch can be shared. */
 static uint8_t g_fat12_sector[512];
 static uint8_t g_fat12_work_sector[512];
 static uint8_t g_fat12_write_buffer[FAT12_WRITE_BUFFER_CAP];
-static fat12_open_file_t g_fat12_open_files[FAT12_OPEN_FILE_CAP];
 
 /* FAT12 files have unique nonzero first clusters while open for execution.
  * Match on media identity so alternate path spellings are protected too.
  */
 static int fat12_exec_cluster_pinned(const block_device_t* dev, uint32_t cluster) {
-    if (dev != g_fat12_dev || !cluster) return 0;
+    if (dev != volume->dev || !cluster) return 0;
     for (uint32_t i = 0u; i < FAT12_OPEN_FILE_CAP; ++i) {
-        const fat12_open_file_t* open_file = &g_fat12_open_files[i];
+        const fat12_open_file_t* open_file = &volume->open_files[i];
         if (open_file->used && open_file->exec_pinned && open_file->cluster == cluster) return 1;
     }
     return 0;
@@ -75,7 +83,7 @@ static void fat12_clear_names(void) {
     uint32_t i;
 
     for (i = 0u; i < FAT12_NAME_SLOTS; ++i) {
-        g_fat12_names[i][0] = '\0';
+        volume->names[i][0] = '\0';
     }
 }
 
@@ -1681,11 +1689,11 @@ int fat12_core_mount(block_device_t* dev) {
     int rc;
 
     for (i = 0u; i < FAT12_OPEN_FILE_CAP; ++i) {
-        g_fat12_open_files[i].used = 0u;
-        g_fat12_open_files[i].path[0] = '\0';
-        g_fat12_open_files[i].flags = 0u;
-        g_fat12_open_files[i].cluster = 0u;
-        g_fat12_open_files[i].size = 0u;
+        volume->open_files[i].used = 0u;
+        volume->open_files[i].path[0] = '\0';
+        volume->open_files[i].flags = 0u;
+        volume->open_files[i].cluster = 0u;
+        volume->open_files[i].size = 0u;
     }
 
     rc = block_core_read(dev, 0u, 1u, g_fat12_sector);
@@ -1693,20 +1701,54 @@ int fat12_core_mount(block_device_t* dev) {
         return rc;
     }
 
-    rc = fat12_parse_bpb(g_fat12_sector, &g_fat12);
+    rc = fat12_parse_bpb(g_fat12_sector, &volume->bpb);
     if (rc != FS_OK) {
         return rc;
     }
 
-    g_fat12_dev = dev;
-    g_fat12_cwd[0] = '/';
-    g_fat12_cwd[1] = '\0';
-    g_fat12_cwd_cluster = 0u;
+    uint32_t total = fat12_image_total_sectors(g_fat12_sector);
+    uint32_t data = volume->bpb.root_dir_lba + volume->bpb.root_dir_sectors;
+    uint32_t clusters = fat12_image_total_clusters(&volume->bpb, g_fat12_sector);
+    unsigned spc = volume->bpb.sectors_per_cluster;
+    if (g_fat12_sector[510] != 0x55u || g_fat12_sector[511] != 0xaau ||
+        total > dev->sector_count || total <= data || (spc & (spc - 1u)) ||
+        !clusters || clusters >= 4085u ||
+        ((clusters + 2u) * 3u + 1u) / 2u > (uint32_t)volume->bpb.sectors_per_fat * 512u)
+        return FS_ERR_INVALID;
+    volume->cluster_count = clusters;
+    volume->dev = dev;
+    volume->cwd[0] = '/';
+    volume->cwd[1] = '\0';
+    volume->cwd_cluster = 0u;
     return FS_OK;
 }
 
+void fat12_core_select_volume(fat12_volume_t* selected) {
+    volume = selected ? selected : &root_volume;
+}
+
+int fat12_core_create_volume(block_device_t* dev, fat12_volume_t** out) {
+    fat12_volume_t* selected = kmalloc_core(sizeof(*selected));
+    int rc;
+    if (!selected) return FS_ERR_NO_SPACE;
+    fat12_core_select_volume(selected);
+    rc = fat12_core_mount(dev);
+    fat12_core_select_volume(0);
+    if (rc != FS_OK) { kfree_core(selected); return rc; }
+    *out = selected;
+    return FS_OK;
+}
+
+void fat12_core_destroy_volume(fat12_volume_t* selected) {
+    if (selected) kfree_core(selected);
+}
+
+static int fat12_valid_cluster(uint32_t cluster) {
+    return cluster >= 2u && cluster < 0xff0u && cluster - 2u < volume->cluster_count;
+}
+
 static int fat12_init(void) {
-    return (g_fat12_dev == 0) ? FS_ERR_INVALID : FS_OK;
+    return (volume->dev == 0) ? FS_ERR_INVALID : FS_OK;
 }
 
 uint32_t fat12_core_buffer_bytes(void) {
@@ -1716,24 +1758,25 @@ uint32_t fat12_core_buffer_bytes(void) {
 }
 
 static const char* fat12_get_cwd_path(void) {
-    return g_fat12_cwd;
+    return volume->cwd;
 }
 
 static uint32_t fat12_cluster_to_lba(uint32_t cluster) {
     if (cluster < 2u) {
-        return g_fat12.root_dir_lba;
+        return volume->bpb.root_dir_lba;
     }
-    return g_fat12.root_dir_lba + g_fat12.root_dir_sectors + (cluster - 2u) * (uint32_t)g_fat12.sectors_per_cluster;
+    return volume->bpb.root_dir_lba + volume->bpb.root_dir_sectors + (cluster - 2u) * (uint32_t)volume->bpb.sectors_per_cluster;
 }
 
 static uint32_t fat12_get_next_cluster(uint32_t cluster) {
+    if (!fat12_valid_cluster(cluster)) return FAT12_CLUSTER_EOC;
     uint32_t offset = cluster + (cluster / 2u);
-    uint32_t sector = (uint32_t)g_fat12.reserved_sectors + (offset / 512u);
+    uint32_t sector = (uint32_t)volume->bpb.reserved_sectors + (offset / 512u);
     uint32_t byte_offset = offset % 512u;
     uint8_t sec_buf[512];
     int rc;
 
-    rc = block_core_read(g_fat12_dev, sector, 1u, sec_buf);
+    rc = block_core_read(volume->dev, sector, 1u, sec_buf);
     if (rc != FS_OK) {
         return 0xFFFu;
     }
@@ -1741,7 +1784,7 @@ static uint32_t fat12_get_next_cluster(uint32_t cluster) {
     uint16_t val;
     if (byte_offset == 511u) {
         val = sec_buf[511u];
-        rc = block_core_read(g_fat12_dev, sector + 1u, 1u, sec_buf);
+        rc = block_core_read(volume->dev, sector + 1u, 1u, sec_buf);
         if (rc != FS_OK) {
             return 0xFFFu;
         }
@@ -1772,8 +1815,8 @@ static int fat12_find_entry_in_dir(uint32_t dir_cluster, const char* name, uint3
         uint32_t sector_index;
         uint32_t entry_index;
 
-        for (sector_index = 0u; sector_index < g_fat12.root_dir_sectors; ++sector_index) {
-            rc = block_core_read(g_fat12_dev, g_fat12.root_dir_lba + sector_index, 1u, g_fat12_sector);
+        for (sector_index = 0u; sector_index < volume->bpb.root_dir_sectors; ++sector_index) {
+            rc = block_core_read(volume->dev, volume->bpb.root_dir_lba + sector_index, 1u, g_fat12_sector);
             if (rc != FS_OK) {
                 return rc;
             }
@@ -1815,12 +1858,15 @@ static int fat12_find_entry_in_dir(uint32_t dir_cluster, const char* name, uint3
         }
         return FS_ERR_NOT_FOUND;
     } else {
+        uint32_t visited = 0u;
         while (current_cluster < 0xFF8u) {
+            if (!fat12_valid_cluster(current_cluster) || ++visited > volume->cluster_count)
+                return FS_ERR_INVALID;
             uint32_t sector_idx;
             uint32_t base_lba = fat12_cluster_to_lba(current_cluster);
 
-            for (sector_idx = 0u; sector_idx < g_fat12.sectors_per_cluster; ++sector_idx) {
-                rc = block_core_read(g_fat12_dev, base_lba + sector_idx, 1u, g_fat12_sector);
+            for (sector_idx = 0u; sector_idx < volume->bpb.sectors_per_cluster; ++sector_idx) {
+                rc = block_core_read(volume->dev, base_lba + sector_idx, 1u, g_fat12_sector);
                 if (rc != FS_OK) {
                     return rc;
                 }
@@ -1875,7 +1921,7 @@ static int fat12_resolve_path_info(const char* path, uint32_t* out_cluster, uint
         return FS_ERR_INVALID;
     }
 
-    uint32_t current_cluster = g_fat12_cwd_cluster;
+    uint32_t current_cluster = volume->cwd_cluster;
     const char* cursor = path;
 
     if (path[0] == '/') {
@@ -1953,7 +1999,7 @@ static void fat12_normalize_path(char* dst, const char* path) {
     if (path[0] == '/') {
         temp[0] = '\0';
     } else {
-        fat12_copy_string(temp, FS_PATH_CAP, g_fat12_cwd);
+        fat12_copy_string(temp, FS_PATH_CAP, volume->cwd);
     }
 
     const char* cursor = path;
@@ -2031,21 +2077,21 @@ static int fat12_change_dir(const char* path) {
         return FS_ERR_NOT_DIR;
     }
 
-    g_fat12_cwd_cluster = target_cluster;
+    volume->cwd_cluster = target_cluster;
     
     char new_path[FS_PATH_CAP];
     fat12_normalize_path(new_path, path);
-    fat12_copy_string(g_fat12_cwd, FS_PATH_CAP, new_path);
+    fat12_copy_string(volume->cwd, FS_PATH_CAP, new_path);
 
     return FS_OK;
 }
 
 static int fat12_make_dir(const char* path) {
-    if (g_fat12_dev == 0 || g_fat12_dev->write == 0) {
+    if (volume->dev == 0 || volume->dev->write == 0) {
         return FS_ERR_READ_ONLY;
     }
 
-    return fat12_core_create_dir_on_device(g_fat12_dev, path);
+    return fat12_core_create_dir_on_device(volume->dev, path);
 }
 
 static int fat12_read_file(const char* path, char* buffer, uint32_t cap, uint32_t* out_size) {
@@ -2068,6 +2114,8 @@ static int fat12_read_file(const char* path, char* buffer, uint32_t cap, uint32_
         return FS_ERR_NOT_DIR;
     }
 
+    if (size > volume->cluster_count * (uint32_t)volume->bpb.sectors_per_cluster * 512u)
+        return FS_ERR_INVALID;
     *out_size = size;
     if (cap < size) {
         return FS_ERR_NO_SPACE;
@@ -2077,12 +2125,12 @@ static int fat12_read_file(const char* path, char* buffer, uint32_t cap, uint32_
         uint32_t sector_idx;
         uint32_t base_lba;
 
-        if (cluster < 2u || cluster >= 0xFF8u) {
+        if (!fat12_valid_cluster(cluster)) {
             return FS_ERR_INVALID;
         }
 
         base_lba = fat12_cluster_to_lba(cluster);
-        for (sector_idx = 0u; sector_idx < g_fat12.sectors_per_cluster && copied < size; ++sector_idx) {
+        for (sector_idx = 0u; sector_idx < volume->bpb.sectors_per_cluster && copied < size; ++sector_idx) {
             uint32_t chunk = size - copied;
             uint32_t i;
 
@@ -2090,7 +2138,7 @@ static int fat12_read_file(const char* path, char* buffer, uint32_t cap, uint32_
                 chunk = 512u;
             }
 
-            rc = block_core_read(g_fat12_dev, base_lba + sector_idx, 1u, g_fat12_sector);
+            rc = block_core_read(volume->dev, base_lba + sector_idx, 1u, g_fat12_sector);
             if (rc != FS_OK) {
                 return rc;
             }
@@ -2125,14 +2173,14 @@ static int fat12_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
     rc = fat12_resolve_path_info(path, &cluster, &is_dir, &size);
 
     if (rc == FS_ERR_NOT_FOUND && (flags & FS_O_CREAT) != 0u) {
-        if (g_fat12_dev == 0 || g_fat12_dev->write == 0) {
+        if (volume->dev == 0 || volume->dev->write == 0) {
             return FS_ERR_READ_ONLY;
         }
         if (mode != FS_O_WRONLY && mode != FS_O_RDWR) {
             return FS_ERR_INVALID;
         }
 
-        rc = fat12_core_write_file_on_device(g_fat12_dev, path, 0, 0u);
+        rc = fat12_core_write_file_on_device(volume->dev, path, 0, 0u);
         if (rc != FS_OK) {
             return rc;
         }
@@ -2145,16 +2193,18 @@ static int fat12_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
     if (is_dir != 0u) {
         return FS_ERR_IS_DIR;
     }
+    if (size > volume->cluster_count * (uint32_t)volume->bpb.sectors_per_cluster * 512u)
+        return FS_ERR_INVALID;
 
     if ((flags & FS_O_TRUNC) != 0u) {
         if (mode != FS_O_WRONLY && mode != FS_O_RDWR) {
             return FS_ERR_INVALID;
         }
-        if (g_fat12_dev == 0 || g_fat12_dev->write == 0) {
+        if (volume->dev == 0 || volume->dev->write == 0) {
             return FS_ERR_READ_ONLY;
         }
 
-        rc = fat12_core_write_file_on_device(g_fat12_dev, path, 0, 0u);
+        rc = fat12_core_write_file_on_device(volume->dev, path, 0, 0u);
         if (rc != FS_OK) {
             return rc;
         }
@@ -2163,13 +2213,13 @@ static int fat12_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
     }
 
     for (i = 0u; i < FAT12_OPEN_FILE_CAP; ++i) {
-        if (g_fat12_open_files[i].used == 0u) {
-            g_fat12_open_files[i].used = 1u;
-            g_fat12_open_files[i].exec_pinned = 0u;
-            g_fat12_open_files[i].cluster = cluster;
-            g_fat12_open_files[i].size = size;
-            g_fat12_open_files[i].flags = flags;
-            fat12_copy_string(g_fat12_open_files[i].path, FS_PATH_CAP, path);
+        if (volume->open_files[i].used == 0u) {
+            volume->open_files[i].used = 1u;
+            volume->open_files[i].exec_pinned = 0u;
+            volume->open_files[i].cluster = cluster;
+            volume->open_files[i].size = size;
+            volume->open_files[i].flags = flags;
+            fat12_copy_string(volume->open_files[i].path, FS_PATH_CAP, path);
             *out_node_id = i + 1u;
             return FS_OK;
         }
@@ -2182,7 +2232,7 @@ int fat12_core_pin_exec(uint32_t node_id) {
     fat12_open_file_t* file;
 
     if (!node_id || node_id > FAT12_OPEN_FILE_CAP) return FS_ERR_INVALID;
-    file = &g_fat12_open_files[node_id - 1u];
+    file = &volume->open_files[node_id - 1u];
     if (!file->used || !file->cluster || (file->flags & FS_O_RDWR) != FS_O_RDONLY) {
         return FS_ERR_INVALID;
     }
@@ -2192,7 +2242,7 @@ int fat12_core_pin_exec(uint32_t node_id) {
 
 void fat12_core_unpin_exec(uint32_t node_id) {
     if (node_id && node_id <= FAT12_OPEN_FILE_CAP) {
-        g_fat12_open_files[node_id - 1u].exec_pinned = 0u;
+        volume->open_files[node_id - 1u].exec_pinned = 0u;
     }
 }
 
@@ -2208,7 +2258,7 @@ static int fat12_read(uint32_t node_id, uint32_t offset, char* buffer, uint32_t 
         return FS_ERR_INVALID;
     }
 
-    file = &g_fat12_open_files[node_id - 1u];
+    file = &volume->open_files[node_id - 1u];
     if (file->used == 0u) {
         return FS_ERR_INVALID;
     }
@@ -2229,9 +2279,9 @@ static int fat12_read(uint32_t node_id, uint32_t offset, char* buffer, uint32_t 
     }
 
     cluster = file->cluster;
-    cluster_bytes = (uint32_t)g_fat12.sectors_per_cluster * 512u;
+    cluster_bytes = (uint32_t)volume->bpb.sectors_per_cluster * 512u;
     while (cluster_bytes != 0u && offset >= cluster_bytes) {
-        if (cluster < 2u || cluster >= 0xFF8u) {
+        if (!fat12_valid_cluster(cluster)) {
             return FS_ERR_INVALID;
         }
         cluster = fat12_get_next_cluster(cluster);
@@ -2242,12 +2292,12 @@ static int fat12_read(uint32_t node_id, uint32_t offset, char* buffer, uint32_t 
         uint32_t base_lba;
         uint32_t sector_idx;
 
-        if (cluster < 2u || cluster >= 0xFF8u) {
+        if (!fat12_valid_cluster(cluster)) {
             return FS_ERR_INVALID;
         }
 
         base_lba = fat12_cluster_to_lba(cluster);
-        for (sector_idx = 0u; sector_idx < g_fat12.sectors_per_cluster && copied < target; ++sector_idx) {
+        for (sector_idx = 0u; sector_idx < volume->bpb.sectors_per_cluster && copied < target; ++sector_idx) {
             uint32_t sector_offset = 0u;
             uint32_t chunk;
             uint32_t i;
@@ -2259,7 +2309,7 @@ static int fat12_read(uint32_t node_id, uint32_t offset, char* buffer, uint32_t 
 
             sector_offset = offset;
             offset = 0u;
-            rc = block_core_read(g_fat12_dev, base_lba + sector_idx, 1u, g_fat12_sector);
+            rc = block_core_read(volume->dev, base_lba + sector_idx, 1u, g_fat12_sector);
             if (rc != FS_OK) {
                 return rc;
             }
@@ -2299,7 +2349,7 @@ static int fat12_write(uint32_t node_id, uint32_t offset, const char* buffer, ui
         return FS_ERR_INVALID;
     }
 
-    file = &g_fat12_open_files[node_id - 1u];
+    file = &volume->open_files[node_id - 1u];
     if (file->used == 0u) {
         return FS_ERR_INVALID;
     }
@@ -2308,7 +2358,7 @@ static int fat12_write(uint32_t node_id, uint32_t offset, const char* buffer, ui
     if (mode != FS_O_WRONLY && mode != FS_O_RDWR) {
         return FS_ERR_READ_ONLY;
     }
-    if (g_fat12_dev == 0 || g_fat12_dev->write == 0) {
+    if (volume->dev == 0 || volume->dev->write == 0) {
         return FS_ERR_READ_ONLY;
     }
 
@@ -2350,7 +2400,7 @@ static int fat12_write(uint32_t node_id, uint32_t offset, const char* buffer, ui
      * Commit every write syscall to the physical FAT12 device immediately.
      * There is no dirty queue and no shutdown-time flush.
      */
-    rc = fat12_core_write_file_on_device(g_fat12_dev, file->path,
+    rc = fat12_core_write_file_on_device(volume->dev, file->path,
                                          (const char*)g_fat12_write_buffer,
                                          new_size);
     if (rc != FS_OK) {
@@ -2375,7 +2425,7 @@ static int fat12_size(uint32_t node_id, uint32_t* out_size) {
         return FS_ERR_INVALID;
     }
 
-    file = &g_fat12_open_files[node_id - 1u];
+    file = &volume->open_files[node_id - 1u];
     if (file->used == 0u) {
         return FS_ERR_INVALID;
     }
@@ -2389,11 +2439,11 @@ static int fat12_close(uint32_t node_id) {
         return FS_ERR_INVALID;
     }
 
-    g_fat12_open_files[node_id - 1u].used = 0u;
-    g_fat12_open_files[node_id - 1u].path[0] = '\0';
-    g_fat12_open_files[node_id - 1u].flags = 0u;
-    g_fat12_open_files[node_id - 1u].cluster = 0u;
-    g_fat12_open_files[node_id - 1u].size = 0u;
+    volume->open_files[node_id - 1u].used = 0u;
+    volume->open_files[node_id - 1u].path[0] = '\0';
+    volume->open_files[node_id - 1u].flags = 0u;
+    volume->open_files[node_id - 1u].cluster = 0u;
+    volume->open_files[node_id - 1u].size = 0u;
     return FS_OK;
 }
 
@@ -2425,7 +2475,7 @@ static int fat12_fstat(uint32_t node_id, fs_stat_t* out_stat) {
         return FS_ERR_INVALID;
     }
 
-    file = &g_fat12_open_files[node_id - 1u];
+    file = &volume->open_files[node_id - 1u];
     if (file->used == 0u) {
         return FS_ERR_INVALID;
     }
@@ -2444,10 +2494,10 @@ static int fat12_rmdir(const char* path) {
     uint32_t current, visited = 0u;
     fat12_entry_ref_t ref;
     int rc;
-    if (!g_fat12_dev || !g_fat12_dev->write || !path) return FS_ERR_READ_ONLY;
-    if (fat12_streq(path, "/") || fat12_streq(path, g_fat12_cwd))
+    if (!volume->dev || !volume->dev->write || !path) return FS_ERR_READ_ONLY;
+    if (fat12_streq(path, "/") || fat12_streq(path, volume->cwd))
         return FS_ERR_INVALID;
-    rc = block_core_read(g_fat12_dev, 0u, 1u, g_fat12_work_sector);
+    rc = block_core_read(volume->dev, 0u, 1u, g_fat12_work_sector);
     if (rc != FS_OK) return rc;
     rc = fat12_parse_bpb(g_fat12_work_sector, &bpb);
     if (rc != FS_OK) return rc;
@@ -2455,9 +2505,9 @@ static int fat12_rmdir(const char* path) {
     if (rc != FS_OK) return rc;
     rc = fat12_make_83_dir_name(leaf_name, name83);
     if (rc != FS_OK) return rc;
-    rc = fat12_dev_resolve_dir(g_fat12_dev, &bpb, parent_path, &parent_cluster);
+    rc = fat12_dev_resolve_dir(volume->dev, &bpb, parent_path, &parent_cluster);
     if (rc != FS_OK) return rc;
-    rc = fat12_dev_find_entry(g_fat12_dev, &bpb, parent_cluster, name83,
+    rc = fat12_dev_find_entry(volume->dev, &bpb, parent_cluster, name83,
                               &first_cluster, &attr, &ref);
     if (rc != FS_OK) return rc;
     if (!(attr & FAT12_ATTR_DIRECTORY) || first_cluster < 2u)
@@ -2468,7 +2518,7 @@ static int fat12_rmdir(const char* path) {
         uint16_t next;
         for (sector = 0u; sector < bpb.sectors_per_cluster; ++sector) {
             uint32_t j;
-            rc = block_core_read(g_fat12_dev,
+            rc = block_core_read(volume->dev,
                 fat12_image_cluster_to_lba(&bpb, current) + sector,
                 1u, g_fat12_work_sector);
             if (rc != FS_OK) return rc;
@@ -2482,37 +2532,37 @@ static int fat12_rmdir(const char* path) {
                 return FS_ERR_NOT_EMPTY;
             }
         }
-        rc = fat12_dev_get_fat_entry(g_fat12_dev, &bpb, current, &next);
+        rc = fat12_dev_get_fat_entry(volume->dev, &bpb, current, &next);
         if (rc != FS_OK) return rc;
         current = next;
     }
     if (visited > 4096u) return FS_ERR_INVALID;
-    rc = block_core_read(g_fat12_dev, ref.lba, 1u, g_fat12_work_sector);
+    rc = block_core_read(volume->dev, ref.lba, 1u, g_fat12_work_sector);
     if (rc != FS_OK) return rc;
     g_fat12_work_sector[ref.offset] = FAT12_ENTRY_DELETED;
-    rc = block_core_write(g_fat12_dev, ref.lba, 1u, g_fat12_work_sector);
+    rc = block_core_write(volume->dev, ref.lba, 1u, g_fat12_work_sector);
     if (rc != FS_OK) return rc;
-    return fat12_dev_free_cluster_chain(g_fat12_dev, &bpb, first_cluster);
+    return fat12_dev_free_cluster_chain(volume->dev, &bpb, first_cluster);
 }
 
 static int fat12_unlink(const char* path) {
     uint32_t i;
     int rc;
 
-    if (g_fat12_dev == 0 || g_fat12_dev->write == 0) {
+    if (volume->dev == 0 || volume->dev->write == 0) {
         return FS_ERR_READ_ONLY;
     }
 
-    rc = fat12_core_unlink_on_device(g_fat12_dev, path);
+    rc = fat12_core_unlink_on_device(volume->dev, path);
     if (rc != FS_OK) {
         return rc;
     }
 
     for (i = 0u; i < FAT12_OPEN_FILE_CAP; ++i) {
-        if (g_fat12_open_files[i].used != 0u &&
-            fat12_streq(g_fat12_open_files[i].path, path) != 0) {
-            g_fat12_open_files[i].used = 0u;
-            g_fat12_open_files[i].path[0] = '\0';
+        if (volume->open_files[i].used != 0u &&
+            fat12_streq(volume->open_files[i].path, path) != 0) {
+            volume->open_files[i].used = 0u;
+            volume->open_files[i].path[0] = '\0';
         }
     }
 
@@ -2529,7 +2579,7 @@ static int fat12_list_dir(const char* path, fs_dirent_t* entries, uint32_t cap, 
         return FS_ERR_INVALID;
     }
 
-    uint32_t target_cluster = g_fat12_cwd_cluster;
+    uint32_t target_cluster = volume->cwd_cluster;
     if (path != 0 && path[0] != '\0' && fat12_streq(path, ".") == 0) {
         uint8_t is_dir = 0u;
         rc = fat12_resolve_path(path, &target_cluster, &is_dir);
@@ -2548,8 +2598,8 @@ static int fat12_list_dir(const char* path, fs_dirent_t* entries, uint32_t cap, 
         uint32_t sector_index;
         uint32_t entry_index;
 
-        for (sector_index = 0u; sector_index < g_fat12.root_dir_sectors; ++sector_index) {
-            rc = block_core_read(g_fat12_dev, g_fat12.root_dir_lba + sector_index, 1u, g_fat12_sector);
+        for (sector_index = 0u; sector_index < volume->bpb.root_dir_sectors; ++sector_index) {
+            rc = block_core_read(volume->dev, volume->bpb.root_dir_lba + sector_index, 1u, g_fat12_sector);
             if (rc != FS_OK) {
                 return rc;
             }
@@ -2584,21 +2634,24 @@ static int fat12_list_dir(const char* path, fs_dirent_t* entries, uint32_t cap, 
                     return FS_ERR_NO_SPACE;
                 }
 
-                fat12_copy_display_name(g_fat12_names[count], entry, lfn_name, lfn_valid);
+                fat12_copy_display_name(volume->names[count], entry, lfn_name, lfn_valid);
                 fat12_lfn_clear(lfn_name, &lfn_valid);
-                entries[count].name = g_fat12_names[count];
+                entries[count].name = volume->names[count];
                 entries[count].type = ((attr & FAT12_ATTR_DIRECTORY) != 0u) ? FS_NODE_DIR : FS_NODE_FILE;
                 ++count;
             }
         }
     } else {
         uint32_t current_cluster = target_cluster;
+        uint32_t visited = 0u;
         while (current_cluster < 0xFF8u) {
+            if (!fat12_valid_cluster(current_cluster) || ++visited > volume->cluster_count)
+                return FS_ERR_INVALID;
             uint32_t sector_idx;
             uint32_t base_lba = fat12_cluster_to_lba(current_cluster);
 
-            for (sector_idx = 0u; sector_idx < g_fat12.sectors_per_cluster; ++sector_idx) {
-                rc = block_core_read(g_fat12_dev, base_lba + sector_idx, 1u, g_fat12_sector);
+            for (sector_idx = 0u; sector_idx < volume->bpb.sectors_per_cluster; ++sector_idx) {
+                rc = block_core_read(volume->dev, base_lba + sector_idx, 1u, g_fat12_sector);
                 if (rc != FS_OK) {
                     return rc;
                 }
@@ -2634,9 +2687,9 @@ static int fat12_list_dir(const char* path, fs_dirent_t* entries, uint32_t cap, 
                         return FS_ERR_NO_SPACE;
                     }
 
-                    fat12_copy_display_name(g_fat12_names[count], entry, lfn_name, lfn_valid);
+                    fat12_copy_display_name(volume->names[count], entry, lfn_name, lfn_valid);
                     fat12_lfn_clear(lfn_name, &lfn_valid);
-                    entries[count].name = g_fat12_names[count];
+                    entries[count].name = volume->names[count];
                     entries[count].type = ((attr & FAT12_ATTR_DIRECTORY) != 0u) ? FS_NODE_DIR : FS_NODE_FILE;
                     ++count;
                 }

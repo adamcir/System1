@@ -5,6 +5,7 @@
 #include "system1/time.h"
 #include "system1/unistd.h"
 #include "system1/swap.h"
+#include "system1/mount.h"
 #include "system1/task.h"
 #include "system1/user.h"
 #include "system1/permissions.h"
@@ -272,4 +273,13 @@ int swapmove(const char* source,const char* destination) {
 }
 int swaplist(system1_swap_info_t* out,unsigned cap) {
     return posix_result(system1_syscall(SYS_SWAP_LIST,(uint32_t)(uintptr_t)out,cap,0,0));
+}
+
+int mount(const char* device, const char* path) {
+    return posix_result(system1_syscall(SYS_MOUNT, (uint32_t)(uintptr_t)device,
+        (uint32_t)(uintptr_t)path, 0u, 0u));
+}
+
+int umount(const char* path) {
+    return posix_result(system1_syscall(SYS_UMOUNT, (uint32_t)(uintptr_t)path, 0u, 0u, 0u));
 }

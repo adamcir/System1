@@ -7,6 +7,7 @@
 #include "password_core.h"
 #include "interrupts.h"
 #include "usermode.h"
+#include "system1/mount.h"
 
 static int user_span(uintptr_t p, uintptr_t n) {
     return usermode_user_span(p, n, 0);
@@ -174,6 +175,14 @@ int syscall_core_dispatch(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, ui
         nr != SYS_NANOSLEEP && nr != SYS_EXIT && nr != SYS_GETPID &&
         nr != SYS_GETPPID && nr != SYS_TASK_YIELD)
         return -POSIX_EPERM;
+    if (nr == SYS_MOUNT || nr == SYS_UMOUNT) {
+        int rc;
+        if (process_core_current()->uid != 0u) return -POSIX_EPERM;
+        if (!user_path(a0) || (nr == SYS_MOUNT && !user_path(a1))) return -POSIX_EINVAL;
+        rc = nr == SYS_MOUNT ? fs_core_mount((const char*)(uintptr_t)a0, (const char*)(uintptr_t)a1) :
+                               fs_core_umount((const char*)(uintptr_t)a0);
+        return -fs_core_to_errno(rc);
+    }
     if (nr == SYS_SWAP_CONTROL) {
         char source[SYSTEM1_SWAP_NAME_CAP], target[SYSTEM1_SWAP_NAME_CAP];
         if (process_core_current()->uid != 0u) return -POSIX_EPERM;

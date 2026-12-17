@@ -9,11 +9,13 @@
 #include "password_core.h"
 #include "ramfs_core.h"
 #include "vfs_core.h"
+#include "mount_core.h"
 #include "floppy_controller.h"
 #include "paging.h"
 #include "pseudo_fs.h"
 
 static const vfs_driver_t* g_root_driver = 0;
+static const vfs_driver_t* g_vfs_driver = 0;
 static const vfs_driver_t* g_media_driver = 0;
 static uint32_t g_boot_magic = 0u;
 static uint32_t g_boot_info_ptr = 0u;
@@ -93,6 +95,7 @@ int fs_core_to_errno(int rc) {
     }
 
     if (rc == FS_ERR_ACCESS) return POSIX_EACCES;
+    if (rc == FS_ERR_BUSY) return POSIX_EBUSY;
     if (rc == FS_ERR_READ_ONLY) {
         return POSIX_EROFS;
     }
@@ -461,11 +464,11 @@ static int fs_raw_readlink(const char* full_path, char* buffer, uint32_t cap, ui
     int rc;
 
     if (full_path == 0 || buffer == 0 || cap == 0u || out_size == 0 ||
-        g_root_driver == 0 || g_root_driver->stat == 0 || g_root_driver->read_file == 0) {
+        g_root_driver == 0 || g_vfs_driver->stat == 0 || g_vfs_driver->read_file == 0) {
         return FS_ERR_INVALID;
     }
 
-    rc = g_root_driver->stat(full_path, &st);
+    rc = g_vfs_driver->stat(full_path, &st);
     if (rc != FS_OK) {
         return rc;
     }
@@ -474,7 +477,7 @@ static int fs_raw_readlink(const char* full_path, char* buffer, uint32_t cap, ui
         return FS_ERR_INVALID;
     }
 
-    rc = g_root_driver->read_file(full_path, g_symlink_buffer,
+    rc = g_vfs_driver->read_file(full_path, g_symlink_buffer,
                                   (uint32_t)sizeof(g_symlink_buffer), &size);
     if (rc != FS_OK) {
         return rc;
@@ -621,11 +624,11 @@ int fs_core_store_metadata(const char* path,const void* data,uint32_t size) {
     uint32_t node,wrote=0;int rc;
     if(!fs_streq_local(path,"/etc/shadow")&&!fs_streq_local(path,"/etc/groups")&&!fs_streq_local(path,PERM_FILE))
         return FS_ERR_ACCESS;
-    if(!g_root_driver||!g_root_driver->open||!g_root_driver->write)return FS_ERR_READ_ONLY;
-    rc=g_root_driver->open(path,FS_O_WRONLY|FS_O_CREAT|FS_O_TRUNC,&node);
+    if(!g_root_driver||!g_vfs_driver->open||!g_vfs_driver->write)return FS_ERR_READ_ONLY;
+    rc=g_vfs_driver->open(path,FS_O_WRONLY|FS_O_CREAT|FS_O_TRUNC,&node);
     if(rc!=FS_OK)return rc;
-    rc=g_root_driver->write(node,0,(const char*)data,size,&wrote);
-    (void)g_root_driver->close(node);
+    rc=g_vfs_driver->write(node,0,(const char*)data,size,&wrote);
+    (void)g_vfs_driver->close(node);
     return rc==FS_OK&&wrote!=size?FS_ERR_INVALID:rc;
 }
 int fs_core_store_shadow(const void* data,uint32_t size){return fs_core_store_metadata("/etc/shadow",data,size);}
@@ -660,11 +663,17 @@ static perm_record_t* perm_find(const char* path,int create){
 }
 static int raw_stat(const char*path,fs_stat_t*st){
     return pseudo_fs_is_path(path)?pseudo_fs_stat(path,st):
-           g_root_driver&&g_root_driver->stat?g_root_driver->stat(path,st):FS_ERR_INVALID;
+           g_root_driver&&g_vfs_driver->stat?g_vfs_driver->stat(path,st):FS_ERR_INVALID;
 }
 static void perm_value(const char*path,uint32_t type,system1_file_perm_t*out){
     perm_record_t*r=perms_ready?perm_find(path,0):0;
     uint32_t n=0;int dir=(type&0170000u)==FS_MODE_DIR;
+    if (mount_core_contains(path)) {
+        out->uid = 0u; out->gid = group_core_gid(0u);
+        while (path[n]) ++n;
+        out->mode = dir ? 0500u : (n >= 4u && fs_streq_local(path + n - 4u, ".prg")) ? 0500u : 0400u;
+        return;
+    }
     if(r){*out=r->value;return;}
     out->uid=account_core_home_owner(path);
     out->gid=group_core_gid(out->uid);
@@ -759,6 +768,7 @@ int fs_core_access(const char*path,uint32_t bits){
     char resolved[FS_PATH_CAP];fs_stat_t st;int rc=perm_resolve(path,resolved,&st);
     if(rc!=FS_OK)return rc;
     if(!perm_walk(resolved,bits,0))return FS_ERR_ACCESS;
+    if ((bits & 2u) && mount_core_contains(resolved)) return FS_ERR_READ_ONLY;
     return FS_OK;
 }
 int fs_core_chmod(const char*path,uint32_t mode){
@@ -766,6 +776,7 @@ int fs_core_chmod(const char*path,uint32_t mode){
     if(mode&~0777u)return FS_ERR_INVALID;
     rc=perm_resolve(path,resolved,&st);if(rc!=FS_OK)return rc;
     if(pseudo_fs_is_path(resolved)||private_system(resolved))return FS_ERR_ACCESS;
+    if(mount_core_contains(resolved))return FS_ERR_READ_ONLY;
     perm_value(resolved,st.mode,&v);
     if(process_core_current()->uid!=0u&&(process_core_current()->uid!=v.uid||protected_write(resolved)))return FS_ERR_ACCESS;
     v.mode=mode;return perm_record(resolved,&v);
@@ -774,6 +785,7 @@ int fs_core_chown(const char*path,uint32_t uid,uint32_t gid){
     char resolved[FS_PATH_CAP];fs_stat_t st;system1_file_perm_t v;uint32_t me=process_core_current()->uid;int rc;
     rc=perm_resolve(path,resolved,&st);if(rc!=FS_OK)return rc;
     if(pseudo_fs_is_path(resolved)||private_system(resolved))return FS_ERR_ACCESS;
+    if(mount_core_contains(resolved))return FS_ERR_READ_ONLY;
     perm_value(resolved,st.mode,&v);
     if(uid!=SYSTEM1_ID_KEEP&&uid!=v.uid&&me!=0u)return FS_ERR_ACCESS;
     if(gid!=SYSTEM1_ID_KEEP&&!group_core_exists(gid))return FS_ERR_INVALID;
@@ -783,10 +795,31 @@ int fs_core_chown(const char*path,uint32_t uid,uint32_t gid){
     return perm_record(resolved,&v);
 }
 
+int fs_core_mount(const char* device, const char* path) {
+    char full[FS_PATH_CAP];
+    int rc;
+    if (process_core_current()->uid != 0u) return FS_ERR_ACCESS;
+    if (!device || !path) return FS_ERR_INVALID;
+    if (fs_path_under(device, "/dev") && device[4] == '/') device += 5;
+    rc = fs_core_normalize_path(fs_core_get_cwd_path(), path, full, sizeof(full));
+    if (rc != FS_OK) return rc;
+    return mount_core_add(device, full);
+}
+
+int fs_core_umount(const char* path) {
+    char full[FS_PATH_CAP];
+    int rc;
+    if (process_core_current()->uid != 0u) return FS_ERR_ACCESS;
+    rc = fs_core_normalize_path(fs_core_get_cwd_path(), path, full, sizeof(full));
+    if (rc != FS_OK) return rc;
+    return mount_core_remove(full);
+}
+
 int fs_core_init_ramfs(void) {
     int rc;
 
     g_root_driver = 0;
+    g_vfs_driver = mount_core_driver();
     g_media_driver = 0;
     g_media_kind = FS_MEDIA_NONE;
     rc = ramfs_core_init();
@@ -795,6 +828,7 @@ int fs_core_init_ramfs(void) {
     }
 
     g_root_driver = ramfs_core_driver();
+    mount_core_set_root(g_root_driver);
     ramfs_core_clear_dirty();
     return FS_OK;
 }
@@ -823,6 +857,7 @@ int fs_core_mount_boot_media(void) {
      * mirroring and makes writes visible on writable media immediately.
      */
     g_root_driver = g_media_driver;
+    mount_core_set_root(g_root_driver);
     process_core_set_cwd(process_core_current(), "/");
     return FS_OK;
 }
@@ -866,11 +901,11 @@ const char* fs_core_get_cwd_path(void) {
         return current->cwd;
     }
 
-    if (g_root_driver == 0 || g_root_driver->get_cwd_path == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->get_cwd_path == 0) {
         return "/";
     }
 
-    return g_root_driver->get_cwd_path();
+    return g_vfs_driver->get_cwd_path();
 }
 
 int fs_core_change_dir(const char* path) {
@@ -878,7 +913,7 @@ int fs_core_change_dir(const char* path) {
     char resolved[FS_PATH_CAP];
     int rc;
 
-    if (g_root_driver == 0 || g_root_driver->change_dir == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->change_dir == 0) {
         return FS_ERR_INVALID;
     }
 
@@ -895,7 +930,7 @@ int fs_core_change_dir(const char* path) {
 
     if (!perm_walk(resolved,1u,0)) return FS_ERR_ACCESS;
     rc = pseudo_fs_is_path(resolved) ?
-         pseudo_fs_change_dir(resolved) : g_root_driver->change_dir(resolved);
+         pseudo_fs_change_dir(resolved) : g_vfs_driver->change_dir(resolved);
     if (rc != FS_OK) {
         return rc;
     }
@@ -908,7 +943,7 @@ int fs_core_make_dir(const char* path) {
     char full_path[FS_PATH_CAP];
     int rc;
 
-    if (g_root_driver == 0 || g_root_driver->make_dir == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->make_dir == 0) {
         return FS_ERR_READ_ONLY;
     }
 
@@ -919,9 +954,9 @@ int fs_core_make_dir(const char* path) {
     if (!perm_walk(full_path,3u,1)) return FS_ERR_ACCESS;
 
     if (pseudo_fs_is_path(full_path)) return FS_ERR_READ_ONLY;
-    rc=g_root_driver->make_dir(full_path);
-    if(rc==FS_OK && (rc=perm_new(full_path,0755u))!=FS_OK && g_root_driver->rmdir)
-        (void)g_root_driver->rmdir(full_path);
+    rc=g_vfs_driver->make_dir(full_path);
+    if(rc==FS_OK && (rc=perm_new(full_path,0755u))!=FS_OK && g_vfs_driver->rmdir)
+        (void)g_vfs_driver->rmdir(full_path);
     return rc;
 }
 
@@ -929,7 +964,7 @@ int fs_core_list_dir(const char* path, fs_dirent_t* entries, uint32_t cap, uint3
     char full_path[FS_PATH_CAP];
     int rc;
 
-    if (g_root_driver == 0 || g_root_driver->list_dir == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->list_dir == 0) {
         return FS_ERR_INVALID;
     }
 
@@ -944,7 +979,7 @@ int fs_core_list_dir(const char* path, fs_dirent_t* entries, uint32_t cap, uint3
 
     if (!fs_user_allowed(full_path,0,1)) return FS_ERR_ACCESS;
     if (pseudo_fs_is_path(full_path)) return pseudo_fs_list_dir(full_path, entries, cap, out_count);
-    rc = g_root_driver->list_dir(full_path, entries, cap, out_count);
+    rc = g_vfs_driver->list_dir(full_path, entries, cap, out_count);
     if (rc == FS_OK) {
         uint32_t i;
         for (i = 0u; i < *out_count; ++i) {
@@ -1003,7 +1038,7 @@ int fs_core_read_file(const char* path, char* buffer, uint32_t cap, uint32_t* ou
     if (!perm_walk(full_path,0u,0)) return FS_ERR_ACCESS;
     if (pseudo_fs_is_path(full_path))
         return pseudo_fs_read_file(full_path, buffer, cap, out_size);
-    if (g_root_driver == 0 || g_root_driver->read_file == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->read_file == 0) {
         return FS_ERR_INVALID;
     }
 
@@ -1014,7 +1049,7 @@ int fs_core_read_file(const char* path, char* buffer, uint32_t cap, uint32_t* ou
             return rc;
         }
         if (!fs_user_allowed(resolved,0,0)) return FS_ERR_ACCESS;
-        return g_root_driver->read_file(resolved, buffer, cap, out_size);
+        return g_vfs_driver->read_file(resolved, buffer, cap, out_size);
     }
 }
 
@@ -1036,7 +1071,7 @@ int fs_core_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
         if(!perm_walk(full_path,bits,0))return FS_ERR_ACCESS;
         return pseudo_fs_open(full_path,flags,out_node_id);
     }
-    if (g_root_driver == 0 || g_root_driver->open == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->open == 0) {
         return FS_ERR_INVALID;
     }
 
@@ -1047,10 +1082,10 @@ int fs_core_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
         rc=raw_stat(full_path,&st);
         if(rc==FS_ERR_NOT_FOUND && (flags&FS_O_CREAT)){
             if(!perm_walk(full_path,3u,1))return FS_ERR_ACCESS;
-            rc=g_root_driver->open(full_path,flags,out_node_id);
+            rc=g_vfs_driver->open(full_path,flags,out_node_id);
             if(rc==FS_OK){
                 rc=perm_new(full_path,0644u);
-                if(rc!=FS_OK){(void)g_root_driver->close(*out_node_id);if(g_root_driver->unlink)(void)g_root_driver->unlink(full_path);}
+                if(rc!=FS_OK){(void)g_vfs_driver->close(*out_node_id);if(g_vfs_driver->unlink)(void)g_vfs_driver->unlink(full_path);}
             }
             return rc;
         }
@@ -1062,44 +1097,44 @@ int fs_core_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
             return rc;
         }
         if (!perm_walk(resolved,bits,0)) return FS_ERR_ACCESS;
-        return g_root_driver->open(resolved, flags, out_node_id);
+        return g_vfs_driver->open(resolved, flags, out_node_id);
     }
 }
 
 int fs_core_read(uint32_t node_id, uint32_t offset, char* buffer, uint32_t cap, uint32_t* out_size) {
     if (PSEUDO_IS_FD(node_id)) return pseudo_fs_read(node_id, offset, buffer, cap, out_size);
-    if (g_root_driver == 0 || g_root_driver->read == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->read == 0) {
         return FS_ERR_INVALID;
     }
 
-    return g_root_driver->read(node_id, offset, buffer, cap, out_size);
+    return g_vfs_driver->read(node_id, offset, buffer, cap, out_size);
 }
 
 int fs_core_write(uint32_t node_id, uint32_t offset, const char* buffer, uint32_t size, uint32_t* out_written) {
     if (PSEUDO_IS_FD(node_id)) return pseudo_fs_write(node_id, offset, buffer, size, out_written);
-    if (g_root_driver == 0 || g_root_driver->write == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->write == 0) {
         return FS_ERR_READ_ONLY;
     }
 
-    return g_root_driver->write(node_id, offset, buffer, size, out_written);
+    return g_vfs_driver->write(node_id, offset, buffer, size, out_written);
 }
 
 int fs_core_size(uint32_t node_id, uint32_t* out_size) {
     if (PSEUDO_IS_FD(node_id)) return pseudo_fs_size(node_id, out_size);
-    if (g_root_driver == 0 || g_root_driver->size == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->size == 0) {
         return FS_ERR_INVALID;
     }
 
-    return g_root_driver->size(node_id, out_size);
+    return g_vfs_driver->size(node_id, out_size);
 }
 
 int fs_core_close(uint32_t node_id) {
     if (PSEUDO_IS_FD(node_id)) return pseudo_fs_close(node_id);
-    if (g_root_driver == 0 || g_root_driver->close == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->close == 0) {
         return FS_OK;
     }
 
-    return g_root_driver->close(node_id);
+    return g_vfs_driver->close(node_id);
 }
 
 int fs_core_stat(const char* path, fs_stat_t* out_stat) {
@@ -1117,7 +1152,7 @@ int fs_core_stat(const char* path, fs_stat_t* out_stat) {
 
     if (!perm_walk(full_path,0u,0)) return FS_ERR_ACCESS;
     if (pseudo_fs_is_path(full_path)) return pseudo_fs_stat(full_path, out_stat);
-    if (g_root_driver == 0 || g_root_driver->stat == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->stat == 0) {
         return FS_ERR_INVALID;
     }
 
@@ -1128,7 +1163,7 @@ int fs_core_stat(const char* path, fs_stat_t* out_stat) {
             return rc;
         }
         if(!perm_walk(resolved,0u,0))return FS_ERR_ACCESS;
-        rc=g_root_driver->stat(resolved,out_stat);
+        rc=g_vfs_driver->stat(resolved,out_stat);
         if(rc==FS_OK){system1_file_perm_t v;perm_value(resolved,out_stat->mode,&v);out_stat->mode|=v.mode;}
         return rc;
     }
@@ -1136,23 +1171,20 @@ int fs_core_stat(const char* path, fs_stat_t* out_stat) {
 
 int fs_core_fstat(uint32_t node_id, fs_stat_t* out_stat) {
     if (PSEUDO_IS_FD(node_id)) return pseudo_fs_fstat(node_id, out_stat);
-    if (g_root_driver == 0 || g_root_driver->fstat == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->fstat == 0) {
         return FS_ERR_INVALID;
     }
 
-    return g_root_driver->fstat(node_id, out_stat);
+    return g_vfs_driver->fstat(node_id, out_stat);
 }
 
 int fs_core_pin_exec(uint32_t node_id) {
     if (PSEUDO_IS_FD(node_id)) return FS_ERR_INVALID;
-    if (g_root_driver == fat12_core_driver()) return fat12_core_pin_exec(node_id);
-    if (g_root_driver == ramfs_core_driver()) return ramfs_core_pin_exec(node_id);
-    return g_root_driver ? FS_OK : FS_ERR_INVALID;
+    return mount_core_pin_exec(node_id);
 }
 
 void fs_core_unpin_exec(uint32_t node_id) {
-    if (g_root_driver == fat12_core_driver()) fat12_core_unpin_exec(node_id);
-    if (g_root_driver == ramfs_core_driver()) ramfs_core_unpin_exec(node_id);
+    if (!PSEUDO_IS_FD(node_id)) mount_core_unpin_exec(node_id);
 }
 
 int fs_core_unlink(const char* path) {
@@ -1170,24 +1202,24 @@ int fs_core_unlink(const char* path) {
     if (!perm_walk(full_path,3u,1)) return FS_ERR_ACCESS;
 
     if (pseudo_fs_is_path(full_path)) return FS_ERR_READ_ONLY;
-    if (g_root_driver == 0 || g_root_driver->unlink == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->unlink == 0) {
         return FS_ERR_READ_ONLY;
     }
 
-    rc=g_root_driver->unlink(full_path);
+    rc=g_vfs_driver->unlink(full_path);
     return rc==FS_OK?perm_remove(full_path):rc;
 }
 
 int fs_core_rmdir(const char* path) {
     char full_path[FS_PATH_CAP];
     int rc;
-    if (!path || !g_root_driver || !g_root_driver->rmdir) return FS_ERR_READ_ONLY;
+    if (!path || !g_root_driver || !g_vfs_driver->rmdir) return FS_ERR_READ_ONLY;
     rc = fs_core_normalize_path(fs_core_get_cwd_path(), path, full_path, FS_PATH_CAP);
     if (rc != FS_OK) return rc;
     if (!perm_walk(full_path,3u,1)) return FS_ERR_ACCESS;
     if (full_path[0] == '/' && full_path[1] == '\0') return FS_ERR_INVALID;
     if (pseudo_fs_is_path(full_path)) return FS_ERR_READ_ONLY;
-    rc=g_root_driver->rmdir(full_path);
+    rc=g_vfs_driver->rmdir(full_path);
     return rc==FS_OK?perm_remove(full_path):rc;
 }
 
@@ -1233,7 +1265,7 @@ int fs_core_symlink(const char* target, const char* linkpath) {
         return rc;
     }
     if (!perm_walk(full_path,3u,1)) return FS_ERR_ACCESS;
-    if (g_root_driver == 0 || g_root_driver->open == 0 || g_root_driver->write == 0) {
+    if (g_root_driver == 0 || g_vfs_driver->open == 0 || g_vfs_driver->write == 0) {
         return FS_ERR_READ_ONLY;
     }
 
@@ -1245,20 +1277,20 @@ int fs_core_symlink(const char* target, const char* linkpath) {
         data[FS_SYMLINK_PREFIX_LEN + i] = target[i];
     }
 
-    rc = g_root_driver->open(full_path, FS_O_CREAT | FS_O_TRUNC | FS_O_WRONLY, &node_id);
+    rc = g_vfs_driver->open(full_path, FS_O_CREAT | FS_O_TRUNC | FS_O_WRONLY, &node_id);
     if (rc != FS_OK) {
         return rc;
     }
 
-    rc = g_root_driver->write(node_id, 0u, data,
+    rc = g_vfs_driver->write(node_id, 0u, data,
                               FS_SYMLINK_PREFIX_LEN + target_len, &written);
-    (void)g_root_driver->close(node_id);
+    (void)g_vfs_driver->close(node_id);
     if (rc != FS_OK) {
         return rc;
     }
     if(written!=FS_SYMLINK_PREFIX_LEN+target_len)return FS_ERR_INVALID;
     rc=perm_new(full_path,0777u);
-    if(rc!=FS_OK&&g_root_driver->unlink)(void)g_root_driver->unlink(full_path);
+    if(rc!=FS_OK&&g_vfs_driver->unlink)(void)g_vfs_driver->unlink(full_path);
     return rc;
 }
 

@@ -50,6 +50,9 @@ jobs:
       - name: Test MBR partition discovery and bounded reads
         run: python3 tools/tests/qemu_process_smoke.py --mode disk
 
+      - name: Test multiple FAT12 mounts and execution from ATA partitions
+        run: python3 tools/tests/qemu_process_smoke.py --mode mount
+
       - name: Ensure removing vga.mod disables video driver
         if: success() || failure()
         run: python3 tools/tests/qemu_process_smoke.py --mode no-vga
@@ -61,6 +64,7 @@ jobs:
         run: |
           make all WITH_TESTS=1 SPRG_VERSION=1
           python3 tools/tests/qemu_process_smoke.py --mode process
+          python3 tools/tests/qemu_process_smoke.py --mode mount
 
       - name: Verify portable kernel boundaries
         if: always()

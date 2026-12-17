@@ -4,9 +4,10 @@
 #include "module.h"
 #include "usermode.h"
 #include "block_core.h"
+#include "mount_core.h"
 
 /* Small, bounded, dynamically generated /proc snapshots. */
-#define PROC_BUF_SIZE 640u
+#define PROC_BUF_SIZE 768u
 
 typedef struct {
     char* buf;
@@ -69,6 +70,16 @@ static uint32_t proc_build(uint32_t which, char* buf, uint32_t cap) {
             proc_num(&w, dev->sector_count); proc_char(&w, '\n');
         }
     }
+    if (which == 6u) {
+        proc_text(&w, "Device Mountpoint Mode\nboot / ");
+        proc_text(&w, fs_core_is_writable() ? "rw\n" : "ro\n");
+        for (unsigned i = 0; i < MOUNT_CAP; ++i) {
+            const char *device, *path;
+            if (!mount_core_info(i, &device, &path)) continue;
+            proc_text(&w, device); proc_char(&w, ' ');
+            proc_text(&w, path); proc_text(&w, " ro\n");
+        }
+    }
     if (cap) buf[w.len] = '\0';
     return w.len;
 }
@@ -76,7 +87,7 @@ static uint32_t proc_build(uint32_t which, char* buf, uint32_t cap) {
 int procfs_read(uint32_t which, uint32_t offset, char* out, uint32_t cap, uint32_t* read) {
     char snapshot[PROC_BUF_SIZE];
     uint32_t n, i;
-    if (which >= 6u || !out || !read) return FS_ERR_INVALID;
+    if (which >= 7u || !out || !read) return FS_ERR_INVALID;
     n = proc_build(which, snapshot, sizeof(snapshot));
     *read = 0u;
     if (offset >= n) return FS_OK;
@@ -87,7 +98,7 @@ int procfs_read(uint32_t which, uint32_t offset, char* out, uint32_t cap, uint32
 }
 int procfs_size(uint32_t which, uint32_t* out) {
     char snapshot[PROC_BUF_SIZE];
-    if (which >= 6u || !out) return FS_ERR_INVALID;
+    if (which >= 7u || !out) return FS_ERR_INVALID;
     *out = proc_build(which, snapshot, sizeof(snapshot));
     return FS_OK;
 }

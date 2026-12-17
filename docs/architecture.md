@@ -116,4 +116,21 @@ The partition suffix preserves the slot in the table (p1 through p4).
 `/proc/partitions` lists the registered names and capacities in sectors.
 Root can read ATA raw devices and partitions below 4 GiB in `/dev`; their
 kernel sector interface can address the full LBA28 capacity. The raw device
-nodes are read-only. Filesystem mounting still uses the boot medium.
+nodes are read-only.
+
+## Secondary mounts
+
+The boot filesystem remains `/`. A VFS dispatcher routes path operations to
+FAT12 volumes attached under `/mnt` and distinguishes their open node IDs from
+root and pseudo-filesystem IDs. Each FAT12 volume has its own BPB, directory
+state and open-file table. Scratch buffers are shared by serialized filesystem
+operations. The kernel checks the FAT12 geometry against the partition size
+before accepting a volume, and bounds directory chain traversal.
+
+Root can mount existing directories under `/mnt` via `mount`/`umount`; the
+first implementation exposes up to four read-only, root-only FAT12 mounts.
+Unmount refuses volumes with open files (including executable image pins) or
+active process working directories. `/proc/mounts` lists the active mounts.
+The separate read-only policy avoids storing foreign volumes' permissions in
+the boot filesystem's path-based database until writable mount metadata is
+implemented.

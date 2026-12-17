@@ -23,6 +23,7 @@ const char* strerror(int errnum) {
         case ENOEXEC: return "Exec format error";
         case EBADF: return "Bad file descriptor";
         case EACCES: return "Permission denied";
+        case EBUSY: return "Device or resource busy";
         case EEXIST: return "File exists";
         case ENOTDIR: return "Not a directory";
         case EISDIR: return "Is a directory";
