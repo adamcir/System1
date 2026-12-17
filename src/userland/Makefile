@@ -1,6 +1,7 @@
 I386_CC ?= $(shell command -v i686-elf-gcc 2>/dev/null || command -v i686-linux-gnu-gcc 2>/dev/null || command -v gcc 2>/dev/null)
 I386_LD ?= $(shell command -v i686-elf-ld 2>/dev/null || command -v i686-linux-gnu-ld 2>/dev/null || command -v ld 2>/dev/null)
 
+AR ?= ar
 ROOT_DIR := ../..
 ARCH ?= i386
 BUILD_DIR := build/$(ARCH)
@@ -50,7 +51,8 @@ COMMON_OBJS := \
 	$(BUILD_DIR)/unistd.o \
 	$(BUILD_DIR)/syscall.o \
 	$(BUILD_DIR)/errno.o
-USERLAND_OBJS := $(COMMON_OBJS) $(COMMAND_PRGS:.prg=.o) \
+SCURSES_LIB := $(BUILD_DIR)/libscurses.a
+USERLAND_OBJS := $(COMMON_OBJS) $(BUILD_DIR)/scurses.o $(COMMAND_PRGS:.prg=.o) \
 	$(addprefix $(BUILD_DIR)/,msh.o redir.o init.o proctest.o vmtest.o mounttest.o)
 
 .PHONY: all check clean smu sinit process-check bomb
@@ -72,6 +74,12 @@ $(BUILD_DIR)/unistd.o: $(ROOT_DIR)/src/lib/user/unistd.c $(ROOT_DIR)/include/sys
 
 $(BUILD_DIR)/syscall.o: $(ROOT_DIR)/src/lib/user/syscall.c | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
+
+$(BUILD_DIR)/scurses.o: $(ROOT_DIR)/src/lib/user/scurses.c | $(BUILD_DIR)
+	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
+
+$(SCURSES_LIB): $(BUILD_DIR)/scurses.o
+	$(AR) rcs $@ $<
 
 $(BUILD_DIR)/errno.o: $(ROOT_DIR)/src/lib/user/errno.c | $(BUILD_DIR)
 	$(I386_CC) $(CFLAGS) $(ARCH_FLAGS) -c $< -o $@
@@ -115,6 +123,9 @@ $(SPRG_FORMAT_STAMP): | $(BUILD_DIR)
 
 $(MSH_PRG): $(SHELL_LINKER) $(SPRG_FORMAT_STAMP) $(BUILD_DIR)/msh.o $(BUILD_DIR)/redir.o $(COMMON_OBJS)
 	$(I386_LD) -m $(LD_ARCH) $(SPRG_LINK_FLAGS) -T $(SHELL_LINKER) --oformat=binary -o $@ $(BUILD_DIR)/msh.o $(BUILD_DIR)/redir.o $(COMMON_OBJS)
+
+$(BUILD_DIR)/adatext.prg: $(COMMAND_LINKER) $(SPRG_FORMAT_STAMP) $(BUILD_DIR)/adatext.o $(COMMON_OBJS) $(SCURSES_LIB)
+	$(I386_LD) -m $(LD_ARCH) $(SPRG_LINK_FLAGS) -T $(COMMAND_LINKER) --oformat=binary -o $@ $(BUILD_DIR)/adatext.o $(COMMON_OBJS) $(SCURSES_LIB)
 
 $(BUILD_DIR)/%.prg: $(COMMAND_LINKER) $(SPRG_FORMAT_STAMP) $(BUILD_DIR)/%.o $(COMMON_OBJS)
 	$(I386_LD) -m $(LD_ARCH) $(SPRG_LINK_FLAGS) -T $(COMMAND_LINKER) --oformat=binary -o $@ $(BUILD_DIR)/$*.o $(COMMON_OBJS)

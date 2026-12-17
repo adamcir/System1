@@ -6,13 +6,17 @@
 /* Hardware-neutral floppy controller callbacks.
  * Filesystems see only block devices; only the PC driver touches DMA/FDC.
  */
-#define SYSTEM_FLOPPY_ABI 1u
+#define SYSTEM_FLOPPY_ABI 2u
+#define SYSTEM_FLOPPY_PREVIOUS_ABI 1u
 
 typedef struct system_floppy_controller_ops {
     uint32_t abi_version;
     int (*read_sector)(void* buffer, uint32_t lba);
     int (*write_sector)(const void* buffer, uint32_t lba);
     void (*reset_state)(void);
+    int (*read_drive)(unsigned drive, void* buffer, uint32_t lba);
+    int (*write_drive)(unsigned drive, const void* buffer, uint32_t lba);
+    unsigned (*drive_mask)(void);
 } system_floppy_controller_ops_t;
 
 int floppy_controller_register(const system_floppy_controller_ops_t* ops);

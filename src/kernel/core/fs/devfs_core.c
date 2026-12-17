@@ -239,7 +239,7 @@ void devfs_init(void) {
         const char* name;
         block_device_t* dev = block_core_device_at(i, &name);
         uint32_t size;
-        if (dev == floppy || dev == d) continue;
+        if ((dev == floppy && d && d->write) || dev == d) continue;
         if (disk_size(dev, &size) == FS_OK && size)
             (void)devfs_register(name, DEVFS_BLOCK, 0u, &disk_ops, dev);
     }

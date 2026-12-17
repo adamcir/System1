@@ -136,6 +136,70 @@ static int ata_write(block_device_t* dev, uint32_t lba, uint32_t count, const vo
     return ata_transfer(dev, lba, count, 0, data);
 }
 
+/* ATAPI exposes 2048-byte CD blocks. Adapt them to the kernel's
+ * 512-byte sector interface using a single packet transfer per CD block. */
+static int atapi_packet(ata_drive_t* drive, const uint8_t packet[12],
+                        uint8_t* data, uint32_t size) {
+    outb(drive->base + ATA_DRIVE_HEAD, (uint8_t)(0xa0u | drive->slave << 4));
+    ata_delay(drive);
+    outb(drive->base + 1u, 0u);
+    outb(drive->base + 4u, (uint8_t)size);
+    outb(drive->base + 5u, (uint8_t)(size >> 8));
+    outb(drive->base + ATA_COMMAND, 0xa0u);
+    ata_delay(drive);
+    if (ata_wait(drive, 1u) != FS_OK) return FS_ERR_INVALID;
+    for (unsigned i = 0; i < 12u; i += 2u)
+        outw(drive->base, (uint16_t)packet[i] | (uint16_t)packet[i + 1u] << 8);
+    ata_delay(drive);
+    uint32_t done = 0;
+    while (done < size) {
+        if (ata_wait(drive, 1u) != FS_OK) return FS_ERR_INVALID;
+        uint32_t bytes = inb(drive->base + 4u) | (uint32_t)inb(drive->base + 5u) << 8;
+        if (!bytes || bytes > size - done || (bytes & 1u)) return FS_ERR_INVALID;
+        for (uint32_t i = 0; i < bytes; i += 2u) {
+            uint16_t word = inw(drive->base);
+            data[done++] = (uint8_t)word;
+            data[done++] = (uint8_t)(word >> 8);
+        }
+        ata_delay(drive);
+    }
+    return ata_wait(drive, 0u);
+}
+
+static uint32_t atapi_capacity(ata_drive_t* drive) {
+    if (inb(drive->base + 4u) != 0x14u || inb(drive->base + 5u) != 0xebu)
+        return 0;
+    uint8_t packet[12] = {0x25u};
+    uint8_t data[8];
+    /* A newly inserted disc may initially report UNIT ATTENTION. */
+    if (atapi_packet(drive, packet, data, 8u) != FS_OK &&
+        atapi_packet(drive, packet, data, 8u) != FS_OK) return 0;
+    uint32_t last = (uint32_t)data[0] << 24 | (uint32_t)data[1] << 16 |
+                    (uint32_t)data[2] << 8 | data[3];
+    if (data[4] || data[5] || data[6] != 8u || data[7] || last >= 0x3fffffffu)
+        return 0;
+    return (last + 1u) * 4u;
+}
+
+static int atapi_read(block_device_t* dev, uint32_t lba, uint32_t count, void* buffer) {
+    uint8_t sector[2048];
+    uint8_t* out = buffer;
+    while (count) {
+        uint32_t block = lba / 4u, offset = lba % 4u;
+        uint8_t packet[12] = {0x28u, 0u, (uint8_t)(block >> 24),
+            (uint8_t)(block >> 16), (uint8_t)(block >> 8), (uint8_t)block,
+            0u, 0u, 1u};
+        if (atapi_packet(dev->ctx, packet, sector, sizeof(sector)) != FS_OK)
+            return FS_ERR_INVALID;
+        uint32_t n = 4u - offset;
+        if (n > count) n = count;
+        for (uint32_t i = 0; i < n * 512u; ++i) *out++ = sector[offset * 512u + i];
+        lba += n;
+        count -= n;
+    }
+    return FS_OK;
+}
+
 __attribute__((section(".text.smod_entry")))
 int smod_entry(const smod_api_v3_t* api) {
     uint32_t i;
@@ -148,11 +212,16 @@ int smod_entry(const smod_api_v3_t* api) {
         drives[i].control = i < 2u ? 0x3f6u : 0x376u;
         drives[i].slave = (uint8_t)(i & 1u);
         dev.sector_count = ata_capacity(&drives[i]);
+        int optical = !dev.sector_count;
+        if (optical) dev.sector_count = atapi_capacity(&drives[i]);
         if (!dev.sector_count) continue;
         dev.sector_size = 512u;
         dev.ctx = &drives[i];
-        dev.read = ata_read;
-        dev.write = ata_write;
+        dev.read = optical ? atapi_read : ata_read;
+        dev.write = optical ? 0 : ata_write;
+        name[0] = optical ? 'c' : 'a';
+        name[1] = optical ? 'd' : 't';
+        name[2] = optical ? 'r' : 'a';
         name[3] = (char)('0' + i);
         if (api->register_block(name, &dev) != 0) return -1;
         ++found;

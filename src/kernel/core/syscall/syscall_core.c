@@ -8,6 +8,7 @@
 #include "interrupts.h"
 #include "usermode.h"
 #include "system1/mount.h"
+#include "system1/ioctl.h"
 
 static int user_span(uintptr_t p, uintptr_t n) {
     return usermode_user_span(p, n, 0);
@@ -59,7 +60,8 @@ static int user_args_valid(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2) {
             return user_span(a0, sizeof(posix_timespec_t)) &&
                 (!a1 || user_output(a1, sizeof(posix_timespec_t)));
         case SYS_IOCTL:
-            if (a1 == 0x5304u) {
+            if (a1 == TIOCDRAWFRAME) return user_span(a2, sizeof(struct system1_tty_frame));
+            if (a1 == TIOCLINEREDRAW) {
                 struct line { const char* buffer; uint32_t len, cursor; };
                 const struct line* l = (const struct line*)(uintptr_t)a2;
                 if (!user_span(a2, sizeof(*l))) return 0;

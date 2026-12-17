@@ -39,8 +39,10 @@ giving the base System/1 userland a single identity: **System Multi Utils**.
 AdaText is the standard lightweight text editor shipped with SMU. It is a
 separate SPRG executable at `/bin/adatext.prg`, not part of MSh itself.
 
-The first version is line-oriented so it works reliably with the current
-System/1 TTY ABI and low-memory floppy profile.
+AdaText uses the native scurses window library on VGA and ANSI serial
+consoles. It displays the document, line numbers and a moving cursor. Ctrl-S
+saves, Ctrl-O saves as, Ctrl-W finds, Ctrl-T opens the CP437 symbol palette
+and Ctrl-X exits. Use `adatext --line` for the older command-oriented editor.
 
 
 ## Utility groups

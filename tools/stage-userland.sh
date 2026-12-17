@@ -2,7 +2,7 @@
 # Called only with a freshly copied staging filesystem, never the source tree.
 stage_userland() {
   local stage="$1" programs="$2" file name
-  mkdir -p "$stage/bin" "$stage/sbin" "$stage/mnt/disk" "$stage/mnt/disk2"
+  mkdir -p "$stage/bin" "$stage/sbin" "$stage/mnt/disk" "$stage/mnt/disk2" "$stage/mnt/cd" "$stage/mnt/floppy"
   if [[ "${WITH_SMU:-1}" == 1 ]]; then
     for file in "$programs"/*.prg; do
       name="${file##*/}"

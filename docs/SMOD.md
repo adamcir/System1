@@ -149,12 +149,15 @@ kernel, SLB would need to read the driver before handing control to the kernel.
 
 Boot media now distributes seven native drivers:
 `com1.mod` (UART), `cmos.mod` (RTC), `picpit.mod` (8259 PIC and
-8253 PIT), `vga.mod` (VGA console with cursor/line editing),
+8253 PIT), `vga.mod` (VGA console with cursor/line editing and display ABI 2 frame rendering),
 `ps2.mod` (PS/2 keyboard and scancode translation), `fdc.mod`
-(82077 floppy controller with 8237 DMA programming) and `ata.mod`
-(512-byte logical sectors, legacy ATA PIO). ATA devices are named
+(82077 floppy controller with 8237 DMA programming and two 1.44 MiB drives) and `ata.mod`
+(512-byte logical sectors, legacy ATA PIO and ATAPI CD-ROM reads). ATA devices are named
 `ata0` and `ata1` for the first channel, then `ata2` and `ata3` for the
-second channel. The lower number on each channel represents the master.
+second channel. ATAPI optical devices use the corresponding `cdr0`–`cdr3` names.
+The lower number on each channel represents the master. Optical devices
+translate 2048-byte CD blocks to 512-byte logical sectors. FDC ABI 2 adds
+drive-indexed callbacks and drive discovery, while ABI 1 remains supported.
 
 The SMOD API registers typed device operation tables. The
 kernel **copies the operation tables** and activates a new driver only

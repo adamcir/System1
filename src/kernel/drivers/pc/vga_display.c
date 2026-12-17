@@ -17,7 +17,8 @@ static const system_display_ops_t pc_vga_display_ops = {
     pc_vga_text_left,
     pc_vga_text_right,
     pc_vga_text_delete,
-    pc_vga_text_toggle_insert
+    pc_vga_text_toggle_insert,
+    pc_vga_render_frame
 };
 void display_platform_init(void) {
     (void)display_register(&pc_vga_display_ops);

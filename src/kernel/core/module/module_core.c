@@ -85,13 +85,22 @@ static int smod_register_block(const char* name, const block_device_t* device) {
 }
 
 static int smod_register_display(const system_display_ops_t* ops) {
-    if (!smod_in_entry || !ops || ops->abi != SYSTEM_DISPLAY_ABI ||
+    if (!smod_in_entry || !ops || (ops->abi != SYSTEM_DISPLAY_ABI && ops->abi != SYSTEM_DISPLAY_PREVIOUS_ABI) ||
         !ops->init || !ops->set_color || !ops->get_cursor ||
         !ops->putc || !ops->puts || !ops->hex_u32 ||
         !ops->text_begin || !ops->text_putc || !ops->text_backspace ||
         !ops->text_left || !ops->text_right || !ops->text_delete ||
-        !ops->text_toggle_insert || has_display || pending_has_display) return -1;
-    pending_display = *ops;
+        !ops->text_toggle_insert || has_display || pending_has_display ||
+        (ops->abi == SYSTEM_DISPLAY_ABI && !ops->render_frame)) return -1;
+    /* ABI 1 ends at text_toggle_insert. Never read beyond its exported struct. */
+    if (ops->abi == SYSTEM_DISPLAY_ABI) pending_display = *ops;
+    else {
+        uint8_t* dst = (uint8_t*)&pending_display;
+        const uint8_t* src = (const uint8_t*)ops;
+        for (unsigned i = 0u; i < __builtin_offsetof(system_display_ops_t, render_frame); ++i)
+            dst[i] = src[i];
+        pending_display.render_frame = 0;
+    }
     pending_has_display = 1u;
     return 0;
 }
@@ -117,10 +126,16 @@ static int smod_register_irq_chip(const system_irq_chip_ops_t* ops) {
 }
 
 static int smod_register_floppy(const system_floppy_controller_ops_t* ops) {
-    if (!smod_in_entry || !ops || ops->abi_version != SYSTEM_FLOPPY_ABI ||
+    if (!smod_in_entry || !ops || (ops->abi_version != SYSTEM_FLOPPY_ABI && ops->abi_version != SYSTEM_FLOPPY_PREVIOUS_ABI) ||
         !ops->read_sector || !ops->write_sector || !ops->reset_state ||
         has_floppy || pending_has_floppy) return -1;
-    pending_floppy = *ops;
+    if (ops->abi_version == SYSTEM_FLOPPY_ABI) {
+        if (!ops->read_drive || !ops->write_drive || !ops->drive_mask) return -1;
+        pending_floppy = *ops;
+    } else {
+        pending_floppy = (system_floppy_controller_ops_t){
+            ops->abi_version, ops->read_sector, ops->write_sector, ops->reset_state, 0, 0, 0};
+    }
     pending_has_floppy = 1u;
     return 0;
 }

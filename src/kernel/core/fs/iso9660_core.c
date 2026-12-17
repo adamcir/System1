@@ -1,4 +1,5 @@
 #include "iso9660_core.h"
+#include "mm_core.h"
 
 #define ISO9660_PVD_LBA 16u
 #define ISO9660_SECTOR_SIZE 2048u
@@ -11,15 +12,17 @@ typedef struct {
     uint32_t size;
 } iso_open_file_t;
 
-static block_device_t* g_iso_dev = 0;
-static uint32_t g_iso_root_lba = 0u;
-static uint32_t g_iso_root_size = 0u;
+struct iso9660_volume {
+    block_device_t* dev;
+    uint32_t root_lba, root_size;
+    char cwd[FS_PATH_CAP];
+    uint32_t cwd_lba, cwd_size;
+    iso_open_file_t open_files[ISO9660_OPEN_FILE_CAP];
+};
+static iso9660_volume_t root_volume;
+static iso9660_volume_t* volume = &root_volume;
 static char g_iso_names[ISO9660_NAME_SLOTS][FS_NAME_CAP];
-static char g_iso_cwd[FS_PATH_CAP];
-static uint32_t g_iso_cwd_lba = 0u;
-static uint32_t g_iso_cwd_size = 0u;
 static uint8_t g_iso_sector[ISO9660_SECTOR_SIZE];
-static iso_open_file_t g_iso_open_files[ISO9660_OPEN_FILE_CAP];
 
 static uint32_t iso_le32(const uint8_t* p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -206,26 +209,46 @@ int iso9660_core_mount(block_device_t* dev) {
         return FS_ERR_INVALID;
     }
 
-    g_iso_root_lba = iso_le32(root_record + 2u);
-    g_iso_root_size = iso_le32(root_record + 10u);
-    if (g_iso_root_lba == 0u || g_iso_root_size == 0u) {
+    volume->root_lba = iso_le32(root_record + 2u);
+    volume->root_size = iso_le32(root_record + 10u);
+    if (volume->root_lba == 0u || volume->root_size == 0u) {
         return FS_ERR_INVALID;
     }
 
-    g_iso_dev = dev;
-    g_iso_cwd[0] = '/';
-    g_iso_cwd[1] = '\0';
-    g_iso_cwd_lba = g_iso_root_lba;
-    g_iso_cwd_size = g_iso_root_size;
+    volume->dev = dev;
+    for (unsigned i = 0; i < ISO9660_OPEN_FILE_CAP; ++i) volume->open_files[i].used = 0;
+    volume->cwd[0] = '/';
+    volume->cwd[1] = '\0';
+    volume->cwd_lba = volume->root_lba;
+    volume->cwd_size = volume->root_size;
     return FS_OK;
 }
 
+void iso9660_core_select_volume(iso9660_volume_t* selected) {
+    volume = selected ? selected : &root_volume;
+}
+
+int iso9660_core_create_volume(block_device_t* dev, iso9660_volume_t** out) {
+    iso9660_volume_t* selected = kmalloc_core(sizeof(*selected));
+    if (!selected) return FS_ERR_NO_SPACE;
+    iso9660_core_select_volume(selected);
+    int rc = iso9660_core_mount(dev);
+    iso9660_core_select_volume(0);
+    if (rc != FS_OK) { kfree_core(selected); return rc; }
+    *out = selected;
+    return FS_OK;
+}
+
+void iso9660_core_destroy_volume(iso9660_volume_t* selected) {
+    kfree_core(selected);
+}
+
 static int iso_init(void) {
-    return (g_iso_dev == 0) ? FS_ERR_INVALID : FS_OK;
+    return (volume->dev == 0) ? FS_ERR_INVALID : FS_OK;
 }
 
 static const char* iso_get_cwd_path(void) {
-    return g_iso_cwd;
+    return volume->cwd;
 }
 
 static int iso_find_entry_in_dir(uint32_t dir_lba, uint32_t dir_size, const char* name, uint32_t* out_lba, uint32_t* out_size, uint8_t* out_flags) {
@@ -236,7 +259,7 @@ static int iso_find_entry_in_dir(uint32_t dir_lba, uint32_t dir_size, const char
     uint32_t sector_idx;
 
     for (sector_idx = 0u; sector_idx < total_sectors; ++sector_idx) {
-        rc = iso_read_2048(g_iso_dev, dir_lba + sector_idx, g_iso_sector);
+        rc = iso_read_2048(volume->dev, dir_lba + sector_idx, g_iso_sector);
         if (rc != FS_OK) {
             return rc;
         }
@@ -290,13 +313,13 @@ static int iso_resolve_path(const char* path, uint32_t* out_lba, uint32_t* out_s
         return FS_ERR_INVALID;
     }
 
-    uint32_t current_lba = g_iso_cwd_lba;
-    uint32_t current_size = g_iso_cwd_size;
+    uint32_t current_lba = volume->cwd_lba;
+    uint32_t current_size = volume->cwd_size;
     const char* cursor = path;
 
     if (path[0] == '/') {
-        current_lba = g_iso_root_lba;
-        current_size = g_iso_root_size;
+        current_lba = volume->root_lba;
+        current_size = volume->root_size;
         while (*cursor == '/') {
             ++cursor;
         }
@@ -321,7 +344,7 @@ static int iso_resolve_path(const char* path, uint32_t* out_lba, uint32_t* out_s
             continue;
         }
 
-        if (iso_streq(component, "..") != 0 && current_lba == g_iso_root_lba) {
+        if (iso_streq(component, "..") != 0 && current_lba == volume->root_lba) {
             continue;
         }
 
@@ -366,7 +389,7 @@ static void iso_normalize_path(char* dst, const char* path) {
     if (path[0] == '/') {
         temp[0] = '\0';
     } else {
-        iso_copy_string(temp, FS_PATH_CAP, g_iso_cwd);
+        iso_copy_string(temp, FS_PATH_CAP, volume->cwd);
     }
 
     const char* cursor = path;
@@ -445,12 +468,12 @@ static int iso_change_dir(const char* path) {
         return FS_ERR_NOT_DIR;
     }
 
-    g_iso_cwd_lba = target_lba;
-    g_iso_cwd_size = target_size;
+    volume->cwd_lba = target_lba;
+    volume->cwd_size = target_size;
 
     char new_path[FS_PATH_CAP];
     iso_normalize_path(new_path, path);
-    iso_copy_string(g_iso_cwd, FS_PATH_CAP, new_path);
+    iso_copy_string(volume->cwd, FS_PATH_CAP, new_path);
 
     return FS_OK;
 }
@@ -492,7 +515,7 @@ static int iso_read_file(const char* path, char* buffer, uint32_t cap, uint32_t*
         uint32_t chunk = (remaining > ISO9660_SECTOR_SIZE) ? ISO9660_SECTOR_SIZE : remaining;
         uint32_t i;
 
-        rc = iso_read_2048(g_iso_dev, target_lba + sector_idx, g_iso_sector);
+        rc = iso_read_2048(volume->dev, target_lba + sector_idx, g_iso_sector);
         if (rc != FS_OK) {
             return rc;
         }
@@ -534,10 +557,10 @@ static int iso_open(const char* path, uint32_t flags, uint32_t* out_node_id) {
     }
 
     for (i = 0u; i < ISO9660_OPEN_FILE_CAP; ++i) {
-        if (g_iso_open_files[i].used == 0u) {
-            g_iso_open_files[i].used = 1u;
-            g_iso_open_files[i].lba = target_lba;
-            g_iso_open_files[i].size = target_size;
+        if (volume->open_files[i].used == 0u) {
+            volume->open_files[i].used = 1u;
+            volume->open_files[i].lba = target_lba;
+            volume->open_files[i].size = target_size;
             *out_node_id = i + 1u;
             return FS_OK;
         }
@@ -558,7 +581,7 @@ static int iso_read(uint32_t node_id, uint32_t offset, char* buffer, uint32_t ca
         return FS_ERR_INVALID;
     }
 
-    file = &g_iso_open_files[node_id - 1u];
+    file = &volume->open_files[node_id - 1u];
     if (file->used == 0u) {
         return FS_ERR_INVALID;
     }
@@ -579,7 +602,7 @@ static int iso_read(uint32_t node_id, uint32_t offset, char* buffer, uint32_t ca
         uint32_t chunk;
         uint32_t i;
 
-        rc = iso_read_2048(g_iso_dev, file->lba + sector_idx, g_iso_sector);
+        rc = iso_read_2048(volume->dev, file->lba + sector_idx, g_iso_sector);
         if (rc != FS_OK) {
             return rc;
         }
@@ -622,7 +645,7 @@ static int iso_size(uint32_t node_id, uint32_t* out_size) {
         return FS_ERR_INVALID;
     }
 
-    file = &g_iso_open_files[node_id - 1u];
+    file = &volume->open_files[node_id - 1u];
     if (file->used == 0u) {
         return FS_ERR_INVALID;
     }
@@ -636,7 +659,7 @@ static int iso_close(uint32_t node_id) {
         return FS_ERR_INVALID;
     }
 
-    g_iso_open_files[node_id - 1u].used = 0u;
+    volume->open_files[node_id - 1u].used = 0u;
     return FS_OK;
 }
 
@@ -668,7 +691,7 @@ static int iso_fstat(uint32_t node_id, fs_stat_t* out_stat) {
         return FS_ERR_INVALID;
     }
 
-    file = &g_iso_open_files[node_id - 1u];
+    file = &volume->open_files[node_id - 1u];
     if (file->used == 0u) {
         return FS_ERR_INVALID;
     }
@@ -691,8 +714,8 @@ static int iso_list_dir(const char* path, fs_dirent_t* entries, uint32_t cap, ui
         return FS_ERR_INVALID;
     }
 
-    uint32_t target_lba = g_iso_cwd_lba;
-    uint32_t target_size = g_iso_cwd_size;
+    uint32_t target_lba = volume->cwd_lba;
+    uint32_t target_size = volume->cwd_size;
     if (path != 0 && path[0] != '\0' && iso_streq(path, ".") == 0) {
         uint8_t is_dir = 0u;
         rc = iso_resolve_path(path, &target_lba, &target_size, &is_dir);
@@ -710,7 +733,7 @@ static int iso_list_dir(const char* path, fs_dirent_t* entries, uint32_t cap, ui
     uint32_t sector_idx;
 
     for (sector_idx = 0u; sector_idx < total_sectors; ++sector_idx) {
-        rc = iso_read_2048(g_iso_dev, target_lba + sector_idx, g_iso_sector);
+        rc = iso_read_2048(volume->dev, target_lba + sector_idx, g_iso_sector);
         if (rc != FS_OK) {
             return rc;
         }

@@ -11,3 +11,11 @@ build/
 # Local credential provisioning (never commit these files)
 rootfs/*/etc/shadow
 rootfs/*/etc/authseed
+
+# Local sources for custom data media
+/media/disk/*
+!/media/disk/.gitkeep
+/media/cd/*
+!/media/cd/.gitkeep
+/media/floppy/*
+!/media/floppy/.gitkeep

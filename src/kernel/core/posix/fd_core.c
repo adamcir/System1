@@ -10,6 +10,8 @@
 #include "tty.h"
 #include "module.h"
 #include "usermode.h"
+#include "display.h"
+#include "system1/ioctl.h"
 
 typedef struct {
     uint8_t used;
@@ -44,6 +46,7 @@ static void fd_apply_color(int serial, uint8_t c, int force) {
             "\033[91m", "\033[95m", "\033[93m", "\033[97m"
         };
         if (force || g_serial_color != c) {
+            if (g_serial_color == 0xffu) fd_serial_text("\033[?25h");
             fd_serial_text(ansi[c]);
             g_serial_color = c;
         }
@@ -523,6 +526,92 @@ static void fd_serial_redraw(const fd_tty_line_t* line) {
     for (i = 0u; i < line->len; ++i) smod_serial_write(line->buffer[i]);
     for (i = line->len; i > line->cursor; --i) fd_serial_text("\033[D");
 }
+/* ANSI terminals use UTF-8 rather than VGA font indices. Translate all
+ * CP437 glyphs, including its graphical control-code range. */
+static void fd_serial_glyph(uint8_t glyph) {
+    static const uint16_t low[32] = {
+        0x0020u, 0x263au, 0x263bu, 0x2665u, 0x2666u, 0x2663u, 0x2660u, 0x2022u,
+        0x25d8u, 0x25cbu, 0x25d9u, 0x2642u, 0x2640u, 0x266au, 0x266bu, 0x263cu,
+        0x25bau, 0x25c4u, 0x2195u, 0x203cu, 0x00b6u, 0x00a7u, 0x25acu, 0x21a8u,
+        0x2191u, 0x2193u, 0x2192u, 0x2190u, 0x221fu, 0x2194u, 0x25b2u, 0x25bcu,
+    };
+    static const uint16_t high[128] = {
+        0x00c7u, 0x00fcu, 0x00e9u, 0x00e2u, 0x00e4u, 0x00e0u, 0x00e5u, 0x00e7u,
+        0x00eau, 0x00ebu, 0x00e8u, 0x00efu, 0x00eeu, 0x00ecu, 0x00c4u, 0x00c5u,
+        0x00c9u, 0x00e6u, 0x00c6u, 0x00f4u, 0x00f6u, 0x00f2u, 0x00fbu, 0x00f9u,
+        0x00ffu, 0x00d6u, 0x00dcu, 0x00a2u, 0x00a3u, 0x00a5u, 0x20a7u, 0x0192u,
+        0x00e1u, 0x00edu, 0x00f3u, 0x00fau, 0x00f1u, 0x00d1u, 0x00aau, 0x00bau,
+        0x00bfu, 0x2310u, 0x00acu, 0x00bdu, 0x00bcu, 0x00a1u, 0x00abu, 0x00bbu,
+        0x2591u, 0x2592u, 0x2593u, 0x2502u, 0x2524u, 0x2561u, 0x2562u, 0x2556u,
+        0x2555u, 0x2563u, 0x2551u, 0x2557u, 0x255du, 0x255cu, 0x255bu, 0x2510u,
+        0x2514u, 0x2534u, 0x252cu, 0x251cu, 0x2500u, 0x253cu, 0x255eu, 0x255fu,
+        0x255au, 0x2554u, 0x2569u, 0x2566u, 0x2560u, 0x2550u, 0x256cu, 0x2567u,
+        0x2568u, 0x2564u, 0x2565u, 0x2559u, 0x2558u, 0x2552u, 0x2553u, 0x256bu,
+        0x256au, 0x2518u, 0x250cu, 0x2588u, 0x2584u, 0x258cu, 0x2590u, 0x2580u,
+        0x03b1u, 0x00dfu, 0x0393u, 0x03c0u, 0x03a3u, 0x03c3u, 0x00b5u, 0x03c4u,
+        0x03a6u, 0x0398u, 0x03a9u, 0x03b4u, 0x221eu, 0x03c6u, 0x03b5u, 0x2229u,
+        0x2261u, 0x00b1u, 0x2265u, 0x2264u, 0x2320u, 0x2321u, 0x00f7u, 0x2248u,
+        0x00b0u, 0x2219u, 0x00b7u, 0x221au, 0x207fu, 0x00b2u, 0x25a0u, 0x00a0u,
+    };
+    uint16_t code = glyph < 32u ? low[glyph] : glyph == 127u ? 0x2302u :
+                    glyph >= 128u ? high[glyph - 128u] : glyph;
+    if (code < 128u) smod_serial_write((char)code);
+    else if (code < 0x800u) {
+        smod_serial_write((char)(0xc0u | (code >> 6)));
+        smod_serial_write((char)(0x80u | (code & 63u)));
+    } else {
+        smod_serial_write((char)(0xe0u | (code >> 12)));
+        smod_serial_write((char)(0x80u | ((code >> 6) & 63u)));
+        smod_serial_write((char)(0x80u | (code & 63u)));
+    }
+}
+
+static void fd_serial_number(unsigned n) {
+    char digits[3];
+    unsigned count = 0;
+    do { digits[count++] = (char)('0' + n % 10u); n /= 10u; } while (n);
+    while (count) smod_serial_write(digits[--count]);
+}
+
+static void fd_serial_cursor(unsigned row, unsigned col) {
+    fd_serial_text("\033[");
+    fd_serial_number(row + 1u);
+    smod_serial_write(';');
+    fd_serial_number(col + 1u);
+    smod_serial_write('H');
+}
+
+static void fd_serial_frame(const struct system1_tty_frame* frame) {
+    static const uint8_t ansi_index[8] = {0, 4, 2, 6, 1, 5, 3, 7};
+    unsigned last_attr = 0xffu;
+    fd_serial_text("\033[?25l\033[?7l");
+    for (unsigned row = 0u; row < TTY_SCREEN_ROWS; ++row) {
+        if (!(frame->dirty_rows & (1u << row))) continue;
+        fd_serial_cursor(row, 0u);
+        for (unsigned col = 0u; col < TTY_SCREEN_COLS; ++col) {
+            uint16_t cell = frame->cells[row * TTY_SCREEN_COLS + col];
+            unsigned attr = (cell >> 8) & 0x7fu;
+            if (attr != last_attr) {
+                unsigned fg = (attr & 8u ? 90u : 30u) + ansi_index[attr & 7u];
+                unsigned bg = 40u + ansi_index[(attr >> 4) & 7u];
+                fd_serial_text("\033[0;");
+                fd_serial_number(fg);
+                smod_serial_write(';');
+                fd_serial_number(bg);
+                smod_serial_write('m');
+                last_attr = attr;
+            }
+            fd_serial_glyph((uint8_t)cell);
+        }
+    }
+    fd_serial_text("\033[0m\033[?7h");
+    if (frame->cursor < TTY_SCREEN_CELLS) {
+        fd_serial_cursor(frame->cursor / TTY_SCREEN_COLS, frame->cursor % TTY_SCREEN_COLS);
+        fd_serial_text("\033[?25h");
+    }
+    g_serial_color = 0xffu;
+}
+
 static int fd_terminal_input(const fd_description_t* desc) {
     return desc && (desc->kind == FD_KIND_TTY_IN ||
         (desc->kind == FD_KIND_VFS && fd_is_terminal(desc) &&
@@ -554,7 +643,24 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
         return -POSIX_ENOTTY;
     }
 
-    if (request == 0x5301u) {
+    if (request == TIOCSCREENINFO) {
+        if (fd_serial_terminal(desc)) return TTY_SCREEN_ANSI;
+        return display_has_renderer() ? (int)TTY_SCREEN_VGA : -POSIX_ENOTTY;
+    }
+
+    if (request == TIOCDRAWFRAME) {
+        const struct system1_tty_frame* frame = (const struct system1_tty_frame*)(uintptr_t)arg;
+        if (desc->kind != FD_KIND_TTY_OUT &&
+            (desc->kind != FD_KIND_VFS || (desc->flags & FS_O_RDWR) == FS_O_RDONLY))
+            return -POSIX_ENOTTY;
+        if (!frame || frame->reserved || (frame->dirty_rows & ~TTY_SCREEN_ALL_ROWS) ||
+            (frame->cursor >= TTY_SCREEN_CELLS && frame->cursor != TTY_CURSOR_HIDDEN))
+            return -POSIX_EINVAL;
+        if (fd_serial_terminal(desc)) { fd_serial_frame(frame); return 0; }
+        return display_render_frame(frame) == 0 ? 0 : -POSIX_ENOTTY;
+    }
+
+    if (request == TIOCSCOLOR) {
         int serial = fd_serial_terminal(desc);
         if (arg > (uint32_t)TTY_WHITE) return -POSIX_EINVAL;
         if (serial) table->serial_color = (uint8_t)arg;

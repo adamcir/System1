@@ -79,8 +79,9 @@ static uint32_t proc_build(uint32_t which, char* buf, uint32_t cap) {
             unsigned bits; int writable;
             if (!mount_core_info(i, &device, &path, &bits, &writable)) continue;
             proc_text(&w, device); proc_char(&w, ' ');
-            proc_text(&w, path); proc_text(&w, writable ? " rw fat" : " ro fat");
-            proc_num(&w, bits); proc_char(&w, '\n');
+            proc_text(&w, path); proc_text(&w, writable ? " rw " : " ro ");
+            if (bits) { proc_text(&w, "fat"); proc_num(&w, bits); }
+            else proc_text(&w, "iso9660"); proc_char(&w, '\n');
         }
     }
     if (cap) buf[w.len] = '\0';

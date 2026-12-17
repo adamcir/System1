@@ -16,5 +16,8 @@ int smod_entry(const smod_api_v3_t* api) {
     driver.read_sector = pc_fdc_read_sector_buffer;
     driver.write_sector = pc_fdc_write_sector_buffer;
     driver.reset_state = pc_fdc_reset_state;
+    driver.read_drive = pc_fdc_read_drive;
+    driver.write_drive = pc_fdc_write_drive;
+    driver.drive_mask = pc_fdc_drive_mask;
     return api->register_floppy(&driver);
 }

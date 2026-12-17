@@ -2,8 +2,10 @@
 #define SYSTEM_PC_VGA_TEXT_H
 
 #include "types.h"
+#include "system1/ioctl.h"
 
 void pc_vga_init(void);
+void pc_vga_render_frame(const struct system1_tty_frame* frame);
 void pc_vga_set_color(uint8_t color);
 void pc_vga_set_cursor(uint16_t new_row, uint16_t new_col);
 void pc_vga_get_cursor(uint16_t* out_row, uint16_t* out_col);

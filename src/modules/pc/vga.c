@@ -27,5 +27,6 @@ int smod_entry(const smod_api_v3_t* api) {
     driver.text_right = pc_vga_text_right;
     driver.text_delete = pc_vga_text_delete;
     driver.text_toggle_insert = pc_vga_text_toggle_insert;
+    driver.render_frame = pc_vga_render_frame;
     return api->register_display(&driver);
 }

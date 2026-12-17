@@ -33,7 +33,7 @@ char input_last_char(void) {
 
 /* Serial terminal input is deliberately not merged with the PS/2 queue. */
 int input_take_serial_key(void) {
-    static uint8_t escape_state, suppress_lf;
+    static uint8_t escape_state, escape_number, suppress_lf;
     unsigned budget = 32u;
     int ch;
     while (budget-- && (ch = smod_serial_read()) >= 0) {
@@ -42,19 +42,49 @@ int input_take_serial_key(void) {
             if (escape_state) continue;
         } else if (escape_state == 2u) {
             escape_state = 0u;
+            if (ch >= '0' && ch <= '9') {
+                escape_number = (uint8_t)(ch - '0');
+                escape_state = 3u;
+                continue;
+            }
             switch (ch) {
                 case 'A': return KEY_UP;
                 case 'B': return KEY_DOWN;
                 case 'C': return KEY_RIGHT;
                 case 'D': return KEY_LEFT;
-                case '2': escape_state = 3u; continue;
-                case '3': escape_state = 4u; continue;
+                case 'H': return KEY_HOME;
+                case 'F': return KEY_END;
+                case 'P': return KEY_F1;
+                case 'Q': return KEY_F2;
+                case 'R': return KEY_F3;
+                case 'S': return KEY_F4;
                 default: continue;
             }
-        } else if (escape_state >= 3u) {
-            uint8_t state = escape_state;
+        } else if (escape_state == 3u) {
+            if (ch >= '0' && ch <= '9' && escape_number < 10u) {
+                escape_number = (uint8_t)(escape_number * 10u + ch - '0');
+                continue;
+            }
             escape_state = 0u;
-            if (ch == '~') return state == 3u ? KEY_INSERT : KEY_DELETE;
+            if (ch == '~') {
+                switch (escape_number) {
+                    case 1: case 7: return KEY_HOME;
+                    case 2: return KEY_INSERT;
+                    case 3: return KEY_DELETE;
+                    case 4: case 8: return KEY_END;
+                    case 5: return KEY_PAGEUP;
+                    case 6: return KEY_PAGEDOWN;
+                    case 11: return KEY_F1;
+                    case 12: return KEY_F2;
+                    case 13: return KEY_F3;
+                    case 14: return KEY_F4;
+                    case 21: return KEY_F10;
+                    default: break;
+                }
+            } else if (ch < 0x40) escape_state = 4u;
+            continue;
+        } else if (escape_state == 4u) {
+            if (ch >= 0x40 && ch <= 0x7e) escape_state = 0u;
             continue;
         }
         if (ch == 0x1b) { escape_state = 1u; suppress_lf = 0u; continue; }

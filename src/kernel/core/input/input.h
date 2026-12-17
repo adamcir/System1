@@ -10,6 +10,15 @@
 #define KEY_UP 0x84
 #define KEY_DOWN 0x85
 #define KEY_CTRL_ALT_DEL 0x86
+#define KEY_HOME 0x87
+#define KEY_END 0x88
+#define KEY_PAGEUP 0x89
+#define KEY_PAGEDOWN 0x8a
+#define KEY_F1 0x90
+#define KEY_F2 0x91
+#define KEY_F3 0x92
+#define KEY_F4 0x93
+#define KEY_F10 0x99
 #define SYSTEM_INPUT_ABI 1u
 
 /* Shared hardware-independent input events, used by kernel TTY and POSIX. */

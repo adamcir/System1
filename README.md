@@ -48,9 +48,43 @@ System Load&Boot is the native BIOS bootloader family for System/1 and other sys
 
 SPRG v2 is the default and uses private demand-paged mappings, COW and opt-in swap. Build legacy SPRG v1 programs with `SPRG_VERSION=1`; v1 uses bounded low-address slots. Live swap controls: `swapon`, `swapoff`, `swapmove`, `swapstat`, `/proc/swaps`. See [Swap](docs/SWAP.md). The scheduler is single-CPU; general POSIX signals and pipelines are not supported. ISO account changes are volatile. FAT12 permissions are path-based with bounded metadata; access control is not a hardened sandbox. Passwordless default accounts are for trusted development. General HDD/SSD installation, networking and broad PC hardware support are not claimed here.
 
+## Custom data media
+
+Place files and subdirectories in `media/disk/`, `media/cd/` and
+`media/floppy/`. These local source files are ignored by Git. Run
+`make media` to package them, or `make run` to build and boot the i386 ISO
+with all three data devices attached. `make run-64` and `make run-img-32`
+also attach the media.
+
+| Source | Image (under `build/artifacts/media/`) | System/1 device |
+| --- | --- | --- |
+| `media/disk/` | `disk.img` (32 MiB MBR/FAT16) | `/dev/ata0p1` |
+| `media/cd/` | `cd.iso` (ISO9660/Rock Ridge) | `/dev/cdr3` |
+| `media/floppy/` | `floppy.img` (1.44 MiB FAT12) | `/dev/fd0` |
+
+With the floppy boot target, the custom floppy is `/dev/fd1` and the
+boot floppy is `/dev/fd0`. After logging in as root:
+
+```sh
+ls /dev
+mount -w /dev/ata0p1 /mnt/disk
+mount /dev/cdr3 /mnt/cd
+mount /dev/fd0 /mnt/floppy
+ls /mnt/disk
+ls /mnt/cd
+ls /mnt/floppy
+```
+
+The CD and secondary floppy mounts are read-only. The HDD is writable
+with `mount -w`. Each `make media`, `make all` or run target regenerates
+the data images from the local source directories, so guest changes to
+the generated images are discarded at the next packaging step.
+Use `make media MEDIA_DISK_MIB=64` for a larger HDD image.
+The directories themselves are never modified by the packaging tool.
+
 ## Disk devices
 
-The ATA SMOD detects up to four legacy IDE devices. The kernel scans their
+The ATA SMOD detects up to four legacy IDE devices, including read-only ATAPI CD-ROMs as `cdr0` through `cdr3`. The kernel scans their
 MBR tables at boot and registers primary partitions as `ata0p1`, `ata0p2`,
 etc., preserving the original partition numbers. `cat /proc/partitions`
 lists registered sector devices and their capacity in 512-byte sectors.
@@ -59,7 +93,7 @@ under `/dev`. Larger devices remain available to the kernel sector interface.
 Extended/logical partitions, GPT and HDD boot are pending. Prepared swap areas
 can use the registered sector devices.
 
-Root can attach up to four FAT12, FAT16 or FAT32 volumes from ATA devices or partitions, at
+Root can attach up to four FAT volumes or ISO9660 CDs from ATA, ATAPI or secondary floppy devices, at
 existing directories under `/mnt`. Secondary mounts are root-only and read-only by default. `mount -w` enables
 writes on FAT12/FAT16/FAT32 primary ATA partitions.
 The boot images include `/mnt/disk` and `/mnt/disk2`. Open files, working
@@ -175,11 +209,13 @@ sleep 1
 sync
 ```
 
-AdaText can open an existing file or start a new one:
+AdaText is a fullscreen editor with line numbers, scrolling, search, CP437 symbols and save dialogs. Open a file or start a new one:
 
 ```sh
 adatext /root/notes.txt
 ```
+
+Use Ctrl-S to save, Ctrl-O to save as, Ctrl-W to search, Ctrl-T for symbols and Ctrl-X to exit. The `scurses` library is available for other native text UI programs.
 
 ## Output Files
 

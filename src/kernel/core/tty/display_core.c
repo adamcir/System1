@@ -3,13 +3,13 @@
 static const system_display_ops_t* active_display;
 
 int display_register(const system_display_ops_t* ops) {
-    if (!ops || ops->abi != SYSTEM_DISPLAY_ABI ||
+    if (!ops || (ops->abi != SYSTEM_DISPLAY_ABI && ops->abi != SYSTEM_DISPLAY_PREVIOUS_ABI) ||
         !ops->init || !ops->set_color || !ops->get_cursor ||
         !ops->putc || !ops->puts || !ops->hex_u32 ||
         !ops->text_begin || !ops->text_putc ||
         !ops->text_backspace || !ops->text_left ||
         !ops->text_right || !ops->text_delete ||
-        !ops->text_toggle_insert) return -1;
+        !ops->text_toggle_insert || (ops->abi == SYSTEM_DISPLAY_ABI && !ops->render_frame)) return -1;
     active_display = ops;
     return 0;
 }
@@ -20,6 +20,14 @@ void display_get_cursor(uint16_t* r, uint16_t* c) {
     else { if (r) *r=0; if (c) *c=0; }
 }
 int display_has_driver(void) { return active_display != 0; }
+int display_has_renderer(void) {
+    return active_display && active_display->abi == SYSTEM_DISPLAY_ABI && active_display->render_frame;
+}
+int display_render_frame(const struct system1_tty_frame* frame) {
+    if (!display_has_renderer() || !frame) return -1;
+    active_display->render_frame(frame);
+    return 0;
+}
 void display_device_putc(char c) { if (active_display) active_display->putc(c); }
 void display_putc(char c) {
     display_device_putc(c);

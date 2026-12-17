@@ -26,6 +26,11 @@ BUILD_DIR := build
 BUILD_OBJ := $(BUILD_DIR)/obj
 BUILD_OUT := $(BUILD_DIR)/artifacts
 IMAGE_OUT_DIR := $(BUILD_OUT)/images
+MEDIA_DIR ?= media
+MEDIA_OUT := $(BUILD_OUT)/media
+MEDIA_DISK_MIB ?= 32
+MEDIA_IDE_ARGS = -drive file=$(MEDIA_OUT)/disk.img,format=raw,if=ide,index=0 -drive file=$(MEDIA_OUT)/cd.iso,format=raw,if=ide,index=3,media=cdrom,readonly=on
+MEDIA_FLOPPY_ARG = -drive file=$(MEDIA_OUT)/floppy.img,format=raw,if=floppy,index=
 I386_OUT_DIR := $(BUILD_OUT)/i386
 X64_OUT_DIR := $(BUILD_OUT)/x86_64
 FLP_OUT_DIR := $(BUILD_OUT)/i386-floppy
@@ -118,7 +123,7 @@ COMPILE_OBJS := $(I386_MODULE_OBJS) $(X64_MODULE_OBJS) $(FLP_MODULE_OBJS) \
 
 .PHONY: check-modularity smod-32 smod-64 smod-check all help user-programs modules-32 modules-64 modules-img-32 iso-32 iso-64 iso-x86_64 floppy-kernel32 img-32 run-32 run-64 run-x86_64 run-img-32 clean
 
-all: iso-32 iso-64 img-32
+all: iso-32 iso-64 img-32 media
 
 $(SMOD_I386_OBJS): $(BUILD_OBJ)/smod/i386/%.o: src/modules/pc/%.c | $(BUILD_OBJ)
 	mkdir -p $(dir $@)
@@ -163,6 +168,8 @@ help:
 	@echo "  iso-64            Build x86_64 SLB ISO ($(ISO64))"
 	@echo "  img-32            Build i386 floppy image ($(IMG32))"
 	@echo "  PANIC_TEST=1      Build/run separate intentional PID 1 panic images"
+	@echo "  media             Package media/disk, media/cd and media/floppy"
+	@echo "  run                Run i386 ISO with custom media"
 	@echo "  run-32            Run i386 ISO in QEMU"
 	@echo "  run-64            Run x86_64 ISO in QEMU"
 	@echo "  run-img-32        Run floppy image in QEMU"
@@ -309,17 +316,20 @@ floppy-kernel32: $(KERNELFLP_SKRN)
 
 img-32: $(IMG32)
 
-run-32: $(ISO32)
-	$(QEMU32) -cdrom $(ISO32)
+.PHONY: media run
+media:
+	python3 tools/mkmedia.py "$(MEDIA_DIR)" "$(MEDIA_OUT)" --disk-mib $(MEDIA_DISK_MIB)
 
-run-64: $(ISO64)
-	$(QEMU64) -cdrom $(ISO64)
+run: run-32
 
-run-x86_64: $(ISO64)
-	$(QEMU64) -cdrom $(ISO64)
+run-32: $(ISO32) media
+	$(QEMU32) -boot d -cdrom $(ISO32) $(MEDIA_IDE_ARGS) $(MEDIA_FLOPPY_ARG)0
 
-run-img-32: $(IMG32)
-	$(QEMUFLP) -fda $(IMG32)
+run-64 run-x86_64: $(ISO64) media
+	$(QEMU64) -boot d -cdrom $(ISO64) $(MEDIA_IDE_ARGS) $(MEDIA_FLOPPY_ARG)0
+
+run-img-32: $(IMG32) media
+	$(QEMUFLP) -boot a -drive file=$(IMG32),format=raw,if=floppy,index=0 $(MEDIA_IDE_ARGS) $(MEDIA_FLOPPY_ARG)1
 
 
 clean:

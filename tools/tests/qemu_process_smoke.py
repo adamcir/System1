@@ -59,6 +59,87 @@ def run(name, args, mode):
         if mode == "process":
             send(b"/sbin/proctest.prg\r")
             until(b"PROC TEST PASS")
+        elif mode == "media":
+            floppy = "fd1" if name == "i386-floppy" else "fd0"
+            start = cursor
+            send(b"ls -1 --color=never /dev\r")
+            until(b" > ")
+            devices = log[start:cursor].splitlines()
+            for device in (b"ata0", b"ata0p1", b"cdr3", floppy.encode()):
+                if device not in devices:
+                    raise RuntimeError(f"{name}: missing custom device {device!r}")
+            for device, mountpoint, marker in (
+                ("ata0p1", "disk", b"DISK-FIXTURE"),
+                ("cdr3", "cd", b"CD-FIXTURE"),
+                (floppy, "floppy", b"FLOPPY-FIXTURE"),
+            ):
+                send(f"mount /dev/{device} /mnt/{mountpoint}\r".encode())
+                until(b" > ")
+                send(f"cat /mnt/{mountpoint}/nested/data.txt\r".encode())
+                until(marker)
+                until(b" > ")
+            send(b"cat /etc/hostname\r")
+            until(b"system1\r\n")
+            until(b" > ")
+            for mountpoint in ("floppy", "cd", "disk"):
+                send(f"umount /mnt/{mountpoint}\r".encode())
+                until(b" > ")
+        elif mode == "editor":
+            send(b"mount -w /dev/ata0p1 /mnt/disk\r")
+            until(b" > ")
+            send(b"adatext /mnt/disk/edit.txt\r")
+            until(b"AdaText 0.2.0")
+            until("┌".encode())
+            send(b"hello")
+            until(b"hello")
+            send(b"\rworld")
+            until(b"world")
+            send(b"\x1b[H>")
+            until(b">world")
+            send(b"\x1b[F!")
+            until(b">world!")
+            send(b"\x17")  # Ctrl-W
+            until(b"Find text")
+            send(b"world\r")
+            until(b"Match found")
+            send(b"\x13")  # Ctrl-S
+            until(b"File saved")
+            send(b"\x18")  # Ctrl-X
+            until(b" > ")
+            send(b"cat /mnt/disk/edit.txt\r")
+            until(b"hello")
+            until(b">world!")
+            until(b" > ")
+            send(b"adatext /mnt/disk/edit.txt\r")
+            until(b"AdaText 0.2.0")
+            until(b">world!")
+            send(b"Q")
+            until(b"Qhello")
+            send(b"\x18")
+            until(b"Save changes?")
+            send(b"n")
+            until(b" > ")
+            start = cursor
+            send(b"cat /mnt/disk/edit.txt\r")
+            until(b" > ")
+            if b"hello\r\n>world!" not in log[start:cursor] or b"Qhello" in log[start:cursor]:
+                raise RuntimeError(f"{name}: discard altered saved data")
+            send(b"adatext\r")
+            until(b"AdaText 0.2.0")
+            until(b"[Untitled]")
+            send(b"second")
+            until(b"second")
+            send(b"\x0f")  # Ctrl-O
+            until(b"Write file as")
+            send(b"/mnt/disk/other.txt\r")
+            until(b"File saved")
+            send(b"\x18")
+            until(b" > ")
+            send(b"cat /mnt/disk/other.txt\r")
+            until(b"second")
+            until(b" > ")
+            send(b"umount /mnt/disk\r")
+            until(b" > ")
         elif mode in ("write", "fat-write"):
             start = cursor
             send(b"/sbin/mounttest.prg rw\r")
@@ -340,6 +421,20 @@ def check_written_disk(tmp):
                 raise RuntimeError("persisted file differs on host")
 
 
+def custom_media(tmp, floppy_index):
+    source = pathlib.Path(tmp) / "sources"
+    output = pathlib.Path(tmp) / "media"
+    for name in ("disk", "cd", "floppy"):
+        folder = source / name / "nested"
+        folder.mkdir(parents=True)
+        (folder / "data.txt").write_text(name.upper() + "-FIXTURE")
+    subprocess.run(["python3", str(ROOT / "tools/mkmedia.py"), str(source), str(output)],
+                   check=True)
+    return ["-drive", f"file={output / 'disk.img'},format=raw,if=ide,index=0",
+            "-drive", f"file={output / 'cd.iso'},format=raw,if=ide,index=3,media=cdrom,readonly=on",
+            "-drive", f"file={output / 'floppy.img'},format=raw,if=floppy,index={floppy_index}"]
+
+
 def run_floppy(mode):
     with tempfile.TemporaryDirectory() as tmp:
         image = pathlib.Path(tmp) / "floppy.img"
@@ -350,11 +445,13 @@ def run_floppy(mode):
             name += "-no-vga"
         args = ["qemu-system-i386", "-m", "4M", "-drive",
                 f"file={image},format=raw,if=floppy"]
-        if mode == "vm":
+        if mode == "media":
+            args += ["-boot", "a"] + custom_media(tmp, 1)
+        elif mode == "vm":
             args += ["-boot", "a"] + swap_drives(tmp)
         elif mode == "disk":
             args += ["-boot", "a"] + partition_drive(tmp)
-        elif mode in ("mount", "fat", "write", "fat-write"):
+        elif mode in ("mount", "fat", "write", "fat-write", "editor"):
             args += ["-boot", "a"] + mount_drive(tmp, "i386", mode in ("fat", "fat-write"), mode in ("write", "fat-write"))
         run(name, args, mode)
         if mode in ("write", "fat-write"):
@@ -363,11 +460,14 @@ def run_floppy(mode):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=("boot", "process", "no-vga", "vm", "disk", "mount", "fat", "write", "fat-write"), default="process")
+    parser.add_argument("--mode", choices=("boot", "process", "no-vga", "vm", "disk", "mount", "fat", "write", "fat-write", "editor", "media"), default="process")
     mode = parser.parse_args().mode
     if mode != "no-vga":
         for name, args in PROFILES:
-            if mode == "vm":
+            if mode == "media":
+                with tempfile.TemporaryDirectory() as tmp:
+                    run(name, args + ["-boot", "d"] + custom_media(tmp, 0), mode)
+            elif mode == "vm":
                 with tempfile.TemporaryDirectory() as tmp:
                     args = args.copy()
                     args[args.index("-m") + 1] = "16M"
@@ -375,7 +475,7 @@ if __name__ == "__main__":
             elif mode == "disk":
                 with tempfile.TemporaryDirectory() as tmp:
                     run(name, args + ["-boot", "d"] + partition_drive(tmp), mode)
-            elif mode in ("mount", "fat", "write", "fat-write"):
+            elif mode in ("mount", "fat", "write", "fat-write", "editor"):
                 with tempfile.TemporaryDirectory() as tmp:
                     run(name, args + ["-boot", "d"] + mount_drive(tmp, name, mode in ("fat", "fat-write"), mode in ("write", "fat-write")), mode)
                     if mode in ("write", "fat-write"):

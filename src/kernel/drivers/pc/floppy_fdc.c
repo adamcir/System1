@@ -6,6 +6,7 @@
  * Disk modules cannot be loaded from floppy until this driver is available.
  */
 static uint8_t pc_fdc_ready;
+static unsigned pc_fdc_drive;
 
 static uint8_t pc_fdc_inb(uint16_t port) {
     uint8_t value;
@@ -106,7 +107,7 @@ static int pc_fdc_reset(void) {
     for (i = 0u; i < 10000u; ++i) {
         pc_fdc_io_delay();
     }
-    pc_fdc_outb(FDC_DOR, 0x1Cu);
+    pc_fdc_outb(FDC_DOR, (uint8_t)(0x0cu | pc_fdc_drive | (0x10u << pc_fdc_drive)));
     pc_fdc_outb(FDC_CCR, 0x00u);
     for (i = 0u; i < 10000u; ++i) {
         pc_fdc_io_delay();
@@ -137,7 +138,7 @@ static int pc_fdc_recalibrate(void) {
     if (rc != FS_OK) {
         return rc;
     }
-    rc = pc_fdc_send(0x00u);
+    rc = pc_fdc_send((uint8_t)pc_fdc_drive);
     if (rc != FS_OK) {
         return rc;
     }
@@ -184,7 +185,7 @@ static int pc_fdc_seek(uint8_t cylinder, uint8_t head) {
     if (rc != FS_OK) {
         return rc;
     }
-    rc = pc_fdc_send((uint8_t)((head << 2) | 0u));
+    rc = pc_fdc_send((uint8_t)((head << 2) | pc_fdc_drive));
     if (rc != FS_OK) {
         return rc;
     }
@@ -270,7 +271,7 @@ static int pc_fdc_transfer_sector(void* sector_buffer, uint32_t lba, uint8_t wri
     if (rc != FS_OK) {
         return rc;
     }
-    rc = pc_fdc_send((uint8_t)((head << 2) | 0u));
+    rc = pc_fdc_send((uint8_t)((head << 2) | pc_fdc_drive));
     if (rc != FS_OK) {
         return rc;
     }
@@ -317,12 +318,34 @@ static int pc_fdc_transfer_sector(void* sector_buffer, uint32_t lba, uint8_t wri
     return FS_OK;
 }
 
+static int pc_fdc_select(unsigned drive) {
+    if (drive > 1u) return FS_ERR_INVALID;
+    if (pc_fdc_drive != drive) { pc_fdc_ready = 0u; pc_fdc_drive = drive; }
+    return FS_OK;
+}
+
+static int pc_fdc_read_drive(unsigned drive, void* buffer, uint32_t lba) {
+    if (pc_fdc_select(drive) != FS_OK) return FS_ERR_INVALID;
+    return pc_fdc_transfer_sector(buffer, lba, 0u);
+}
+
+static int pc_fdc_write_drive(unsigned drive, const void* buffer, uint32_t lba) {
+    if (pc_fdc_select(drive) != FS_OK) return FS_ERR_INVALID;
+    return pc_fdc_transfer_sector((void*)buffer, lba, 1u);
+}
+
+static unsigned pc_fdc_drive_mask(void) {
+    pc_fdc_outb(0x70u, 0x10u);
+    uint8_t types = pc_fdc_inb(0x71u);
+    return ((types >> 4) == 4u ? 1u : 0u) | ((types & 15u) == 4u ? 2u : 0u);
+}
+
 static int pc_fdc_read_sector_buffer(void* sector_buffer, uint32_t lba) {
-    return pc_fdc_transfer_sector(sector_buffer, lba, 0u);
+    return pc_fdc_read_drive(0u, sector_buffer, lba);
 }
 
 static int pc_fdc_write_sector_buffer(const void* sector_buffer, uint32_t lba) {
-    return pc_fdc_transfer_sector((void*)sector_buffer, lba, 1u);
+    return pc_fdc_write_drive(0u, sector_buffer, lba);
 }
 
 
@@ -335,7 +358,8 @@ static const system_floppy_controller_ops_t pc_fdc_ops = {
     SYSTEM_FLOPPY_ABI,
     pc_fdc_read_sector_buffer,
     pc_fdc_write_sector_buffer,
-    pc_fdc_reset_state
+    pc_fdc_reset_state,
+    pc_fdc_read_drive, pc_fdc_write_drive, pc_fdc_drive_mask
 };
 
 void floppy_controller_platform_init(void) {

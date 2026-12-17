@@ -50,6 +50,9 @@ jobs:
       - name: Test MBR partition discovery and bounded reads
         run: python3 tools/tests/qemu_process_smoke.py --mode disk
 
+      - name: Test custom HDD, CD and floppy media
+        run: python3 tools/tests/qemu_process_smoke.py --mode media
+
       - name: Test multiple FAT mounts and execution from ATA partitions
         run: |
           python3 tools/tests/qemu_process_smoke.py --mode mount
@@ -59,6 +62,11 @@ jobs:
         run: |
           python3 tools/tests/qemu_process_smoke.py --mode write
           python3 tools/tests/qemu_process_smoke.py --mode fat-write
+
+      - name: Verify fullscreen AdaText on serial and native VGA
+        run: |
+          python3 tools/tests/qemu_process_smoke.py --mode editor
+          python3 tools/tests/qemu_adatext_vga.py
 
       - name: Ensure removing vga.mod disables video driver
         if: success() || failure()
@@ -75,6 +83,8 @@ jobs:
           python3 tools/tests/qemu_process_smoke.py --mode fat
           python3 tools/tests/qemu_process_smoke.py --mode write
           python3 tools/tests/qemu_process_smoke.py --mode fat-write
+          python3 tools/tests/qemu_process_smoke.py --mode editor
+          python3 tools/tests/qemu_adatext_vga.py
 
       - name: Verify portable kernel boundaries
         if: always()

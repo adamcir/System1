@@ -11,6 +11,7 @@ static volatile uint16_t* const VGA = (uint16_t*)0xB8000;
 static uint16_t row;
 static uint16_t col;
 static uint8_t color = 7u;
+static uint8_t cursor_hidden;
 static char text_data[VGA_TEXT_PATH_MAX];
 static uint16_t text_path[VGA_TEXT_PATH_MAX + 1u];
 static uint16_t text_len;
@@ -34,16 +35,48 @@ static void vga_hw_cursor_enable(uint8_t start, uint8_t end) {
     outb(0x3D5, (uint8_t)((inb(0x3D5) & 0xE0u) | (end & 0x1Fu)));
 }
 
-static void vga_hw_cursor_update(void) {
-    uint16_t pos = (uint16_t)(row * VGA_WIDTH + col);
-    /* VGA hardware cursor inherits the foreground attribute of its cell.
-       Recolor blank cells only, preserving previously printed text. */
-    if ((VGA[pos] & 0xffu) == ' ')
-        VGA[pos] = ((uint16_t)color << 8) | ' ';
+static void vga_hw_cursor_position(uint16_t pos) {
     outb(0x3D4, 0x0F);
     outb(0x3D5, (uint8_t)(pos & 0xFFu));
     outb(0x3D4, 0x0E);
     outb(0x3D5, (uint8_t)((pos >> 8) & 0xFFu));
+}
+
+static void vga_hw_cursor_show(void) {
+    if (cursor_hidden) {
+        vga_hw_cursor_enable(14u, 15u);
+        cursor_hidden = 0u;
+    }
+}
+
+static void vga_hw_cursor_update(void) {
+    uint16_t pos = (uint16_t)(row * VGA_WIDTH + col);
+    vga_hw_cursor_show();
+    /* VGA hardware cursor inherits the foreground attribute of its cell.
+       Recolor blank cells only, preserving previously printed text. */
+    if ((VGA[pos] & 0xffu) == ' ')
+        VGA[pos] = ((uint16_t)color << 8) | ' ';
+    vga_hw_cursor_position(pos);
+}
+
+void pc_vga_render_frame(const struct system1_tty_frame* frame) {
+    for (unsigned r = 0; r < VGA_HEIGHT; ++r) {
+        if (!(frame->dirty_rows & (1u << r))) continue;
+        for (unsigned c = 0; c < VGA_WIDTH; ++c) {
+            unsigned pos = r * VGA_WIDTH + c;
+            VGA[pos] = frame->cells[pos] & 0x7fffu;
+        }
+    }
+    if (frame->cursor < VGA_WIDTH * VGA_HEIGHT) {
+        row = frame->cursor / VGA_WIDTH;
+        col = frame->cursor % VGA_WIDTH;
+        vga_hw_cursor_show();
+        vga_hw_cursor_position(frame->cursor);
+    } else {
+        outb(0x3D4, 0x0A);
+        outb(0x3D5, (uint8_t)(inb(0x3D5) | 0x20u));
+        cursor_hidden = 1u;
+    }
 }
 
 static void vga_scroll_up(void) {
@@ -103,6 +136,7 @@ void pc_vga_init(void) {
     row = 0;
     col = 0;
     vga_hw_cursor_enable(14u, 15u);
+    cursor_hidden = 0u;
     for (i = 0; i < VGA_WIDTH * VGA_HEIGHT; ++i) {
         VGA[i] = ((uint16_t)color << 8) | ' ';
     }

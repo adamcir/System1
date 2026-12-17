@@ -76,7 +76,7 @@ On i386 CD or floppy, normal SMU programs run from MultiShell:
 Hello from System/1
 
 / > adatext /root/notes.txt
-AdaText 0.1.0 - System Multi Utils
+[AdaText fullscreen editor]
 ```
 
 These programs execute in ring 3, use the System/1 syscall ABI, and return
@@ -324,32 +324,68 @@ the base shell and utilities as one maintained System/1 component.
 
 ## AdaText
 
-AdaText is the standard lightweight text editor in System Multi Utils. It is
-installed as `/bin/adatext.prg`.
+AdaText 0.2 is the standard fullscreen editor in System Multi Utils, installed
+as `/bin/adatext.prg`. Run `adatext [file]` to edit directly in an 80-by-25
+window. It supports the VGA console and the independent ANSI/UTF-8 COM1 login.
+The viewport follows the cursor vertically and horizontally. The editor keeps
+line numbers, a modified indicator, byte count and insert/overwrite mode visible.
 
-The current version is deliberately line-oriented because the System/1 TTY ABI
-does not yet expose a complete fullscreen terminal/cursor API. This keeps the
-editor reliable on the normal i386 and x86-64 targets and the current 4 MiB floppy profile.
+| Key | Action |
+| --- | --- |
+| Arrows, Home, End, PgUp, PgDn | Move and scroll |
+| Backspace, Delete, Insert | Delete or toggle overwrite |
+| Ctrl-S / F2 | Save |
+| Ctrl-O | Write file under another name |
+| Ctrl-W / Ctrl-F, F3 | Find text, find next |
+| Ctrl-T / F4 | Insert a CP437 symbol from a graphical palette |
+| Ctrl-G / F1 | Help |
+| Ctrl-L | Redraw |
+| Ctrl-X / F10 | Quit, with confirmation for unsaved changes |
 
-Basic commands:
+AdaText keeps a 4096-byte document buffer to accommodate the existing writable
+floppy FAT12 profile. Files are stored as bytes; the screen uses CP437 glyphs
+and the serial driver translates them to UTF-8. Saving requires a writable
+filesystem. Legacy line editing is available with `adatext --line [file]` and
+is used when input/output cannot provide the fullscreen interface.
 
-```text
-p [N]       print all text or line N
-a TEXT      append a line
-i N TEXT    insert before line N
-r N TEXT    replace line N
-d N         delete line N
-e PATH      open another file
-w [PATH]    save / save as
-wq [PATH]   save and quit
-s           status
-q           quit if saved
-q!          quit without saving
-h           help
+## Native text windows (scurses)
+
+Applications can link the small `libscurses.a` archive built for each userspace
+architecture under `src/userland/build/i386` or `src/userland/build/x86_64`.
+Include `system1/scurses.h`. The library maintains a shared virtual text screen;
+windows are clipped rectangles, and later drawing overlays earlier drawing.
+It refreshes only changed rows, with separate foreground/background attributes
+and a hardware or ANSI cursor. `sc_box` supports single and double CP437 borders.
+
+```c
+#include "system1/scurses.h"
+int main(void) {
+    if (sc_init(0, 1) < 0) return 1;
+    sc_window_t window = sc_window(5, 15, 8, 50);
+    uint8_t attr = SC_ATTR(TTY_COLOR_WHITE, TTY_COLOR_BLUE);
+    sc_fill(&window, ' ', attr);
+    sc_box(&window, SC_BOX_DOUBLE, attr);
+    sc_text(&window, 2, 2, "Hello from System/1", attr);
+    sc_hide_cursor();
+    sc_refresh();
+    sc_getch();
+    sc_end();
+    return 0;
+}
 ```
 
-The editor uses a 3072-byte working buffer so saving stays below the current
-small-file constraints of the writable FAT12 profile.
+Use the normal SPRG linker and runtime objects along with the archive. `sc_init`
+accepts input/output terminal descriptors from the same terminal backend;
+`sc_getch` provides the `TTY_KEY_*` events. `sc_end` restores normal terminal
+colors/cursor and clears the screen. `sc_invalidate` requests a full redraw.
+
+The native `TIOCSCREENINFO` request reports VGA or ANSI screen capability.
+`TIOCDRAWFRAME` consumes a pinned `system1_tty_frame` containing CP437 cells,
+a 25-bit dirty-row mask and a cursor index (or `TTY_CURSOR_HIDDEN`). Each cell
+uses eight glyph bits, four foreground bits and three background bits.
+The VGA SMOD renders cells directly to display memory; the serial backend emits
+ANSI positioning/colors and Unicode equivalents. Display ABI 2 adds the optional
+frame callback while the kernel continues to accept ABI 1 stream-only modules.
 
 
 ## Terminal clear and sync

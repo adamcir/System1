@@ -28,7 +28,7 @@ Behavior:
 - `Home`/`End` helper APIs may exist in VGA internals, but TTY binding policy is separate.
 
 Constraint:
-- External modules should avoid direct VRAM writes while interactive text mode is active.
+- External modules should avoid direct VRAM writes while interactive text mode is active. Display ABI 2 exposes `render_frame` through the registered display operations; the callback receives validated 80-by-25 CP437 cells, dirty rows and a cursor index. It renders without interpreting control glyphs or scrolling. ABI 1 stream-only modules remain accepted by the kernel.
 
 ## `keyboard` Contract
 Public API:
@@ -42,13 +42,14 @@ Public API:
 
 Guaranteed key events:
 - Printable ASCII and control chars (`\n`, `\b`, `\t`)
-- `KEY_LEFT`, `KEY_RIGHT`, `KEY_INSERT`, `KEY_DELETE`
+- `KEY_LEFT`, `KEY_RIGHT`, `KEY_INSERT`, `KEY_DELETE`, `KEY_UP`, `KEY_DOWN`
+- `KEY_HOME`, `KEY_END`, `KEY_PAGEUP`, `KEY_PAGEDOWN`, and F1 through F10 via raw key ioctl
 - `KEY_CTRL_ALT_DEL`
 
 Behavior:
 - `CapsLock` affects letters only (`Shift XOR CapsLock`).
 - Numpad supports numeric mode and navigation mode (`NumLock` with `Shift` inversion).
-- Numpad decimal key always emits `.` regardless of `NumLock` state.
+- Numpad decimal emits `.` in numeric mode and Delete in navigation mode.
 - `CTRL+ALT+BACKSPACE` is intentionally unbound (no dedicated key event).
 
 ## `tty` Contract
