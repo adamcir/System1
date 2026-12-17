@@ -392,3 +392,10 @@ custom-32:
 
 custom-64:
 	$(MAKE) -C src/custom ARCH=x86_64
+
+.PHONY: demos demos-32 demos-64
+demos: demos-32 demos-64
+demos-32:
+	$(MAKE) -C src/demos ARCH=i386
+demos-64:
+	$(MAKE) -C src/demos ARCH=x86_64
