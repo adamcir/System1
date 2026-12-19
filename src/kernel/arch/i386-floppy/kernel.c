@@ -25,6 +25,7 @@ void kmain_floppy_i386(uint32_t magic, uint32_t boot_info_ptr) {
     }
     (void)smod_boot_early_init(magic, boot_info_ptr);
     klog_info("paging", "Initialized");
+    klog_info("boot", "Initializing physical page allocator and memory manager");
 
     if (mm_init(magic, boot_info_ptr) != 0) {
         panic("MM_init failed");
@@ -32,26 +33,34 @@ void kmain_floppy_i386(uint32_t magic, uint32_t boot_info_ptr) {
     klog_info("mm", "Initialized");
 
     /* Mount boot media and finish module discovery before kernel bootstrap. */
+    klog_info("boot", "Initializing RAMFS and boot-media context");
     fs_core_set_boot_context(magic, boot_info_ptr);
     if (fs_core_init_ramfs() != FS_OK) panic("RAMFS initialization failed");
     {
+        klog_info("boot", "Mounting physical boot filesystem");
         int rc = fs_core_mount_boot_media();
         if (rc == FS_OK) {
+            klog_info("smod", "Discovering remaining boot driver modules");
             (void)smod_boot_load_all(magic);
             klog_info("boot", "Physical filesystem mounted as root");
         }
-        else klog_info("boot", "RAM-only mode");
+        else klog_status("boot", "RAM-only mode: boot mount failed, FS status", rc);
     }
 
+    klog_info("usermode", "Creating Ring 3 GDT/TSS and scheduler context");
     if (usermode_init() != 0) {
         panic("Usermode_init failed");
     }
     klog_info("usermode", "Initialized");
 
+    klog_info("irq", "Initializing IRQ controller");
     irq_chip_platform_init();
+    klog_info("irq", "Installing interrupt handlers and timer");
     interrupts_init();
+    klog_info("input", "Initializing keyboard input and registering IRQ1");
     input_init();
     irq_register_handler(1, input_irq_handler);
+    klog_info("irq", "Enabling CPU interrupts");
     interrupts_enable();
     if (magic != FLOPPY_MAGIC) {
         klog_info("boot - fatal", "Bad boot magic");

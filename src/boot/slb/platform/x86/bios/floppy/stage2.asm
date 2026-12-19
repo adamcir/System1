@@ -1,4 +1,5 @@
 BITS 16
+%include "ui/log_macros.inc"
 ORG 0x7E00
 
 %define KERNEL_LOAD_SEG 0x1000
@@ -20,6 +21,7 @@ start:
     cld
     call slb_screen
 
+    SLB_LOG log_bpb
     ; Read boot sector BPB
     mov ax, 0
     mov bx, boot_sector
@@ -31,13 +33,27 @@ start:
     jne bad_fs
 
     mov ax, [boot_sector + 22]  ; sectors per FAT
+    test ax, ax
+    jz bad_fs
+    cmp ax, 9
+    ja bad_fs
     mov [sectors_per_fat], ax
 
     mov al, [boot_sector + 16]  ; number of FATs
     xor ah, ah
+    cmp ax, 2
+    jne bad_fs
     mov [num_fats], ax
 
     mov ax, [boot_sector + 17]  ; root entries
+    cmp ax, 224
+    jne bad_fs
+    cmp byte [boot_sector+13], 1
+    jne bad_fs
+    cmp word [boot_sector+24], 18
+    jne bad_fs
+    cmp word [boot_sector+26], 2
+    jne bad_fs
     mov [root_entries], ax
 
     ; root_dir_sectors = (root_entries*32 + 511) / 512
@@ -61,8 +77,11 @@ start:
     ; data_lba = root_lba + root_dir_sectors
     mov ax, [root_lba]
     add ax, [root_dir_sectors]
+    cmp ax, 2880
+    jae bad_fs
     mov [data_lba], ax
 
+    SLB_LOG log_fat
     ; Read FAT #1 into memory
     mov di, fat_buffer
     mov ax, [fat_lba]
@@ -79,6 +98,7 @@ start:
     inc ax
     loop .read_fat
 
+    SLB_LOG log_root
     ; Cache the complete FAT12 root directory in low memory.
     ; The kernel can use this metadata without needing a full floppy image.
     mov ax, [root_lba]
@@ -96,6 +116,7 @@ start:
     add di, 512
     loop .read_root
 
+    SLB_LOG log_bootdir
     ; Search BOOT directory in the cached root directory.
     mov si, root_buffer
     mov dx, [root_entries]
@@ -121,11 +142,8 @@ start:
 boot_dir_found:
 
     ; Get cluster of BOOT directory
-    mov ax, [si + 26]
-
-    ; lba = data_lba + cluster - 2
-    sub ax, 2
-    add ax, [data_lba]
+    call slb_entry_lba
+    jc bad_fs
 
     ; Load BOOT directory into its own buffer. root_buffer must remain an
     ; untouched cache of the FAT12 root directory for the kernel.
@@ -133,9 +151,11 @@ boot_dir_found:
     call read_lba_sector
     jc disk_fail
 
+    SLB_LOG log_config
     call slb_read_config
     call slb_boot_menu
 
+    SLB_LOG log_lookup
     ; Search the configured SKRN in BOOT directory sector
     mov si, boot_dir_buffer
     mov dx, 16            ; 16 entries in 512-byte sector
@@ -178,6 +198,7 @@ kernel_found:
     shr eax, 9
     mov [clusters_left], ax
 
+    SLB_LOG log_load
     mov ax, KERNEL_LOAD_SEG
     mov [load_segment], ax
 
@@ -188,6 +209,14 @@ kernel_found:
     cmp ax, 2
     jb bad_kernel
     cmp ax, 0xFF0
+    jae bad_kernel
+    mov dx, ax
+    shr dx, 1
+    add dx, ax
+    inc dx
+    mov bx, [sectors_per_fat]
+    shl bx, 9
+    cmp dx, bx
     jae bad_kernel
     cmp word [clusters_left], 0
     je bad_kernel
@@ -216,6 +245,7 @@ kernel_found:
 done_loading:
     cmp word [clusters_left], 0
     jne bad_kernel
+    SLB_LOG log_validate
     ; SKRN v1 header occupies the first 32 loaded bytes.
     mov ax, KERNEL_LOAD_SEG
     mov es, ax
@@ -247,6 +277,7 @@ done_loading:
     jae bad_kernel
     mov [kernel_entry], edx
     call floppy_motor_off
+    SLB_LOG log_mem
     ; BIOS extended memory in KiB above 1 MiB.
     push ds
     mov ah, 0x88
@@ -263,6 +294,7 @@ done_loading:
     ; boot/FAT/root metadata in low memory; the kernel streams other sectors
     ; from the physical floppy controller on demand.
 
+    SLB_LOG log_info
     ; Fill boot_info at BOOT_INFO_SEG:0
     mov ax, BOOT_INFO_SEG
     mov es, ax
@@ -312,29 +344,25 @@ done_loading:
     mov ax, [extended_kib]
     stosd
 
+    SLB_LOG log_handoff
     call slb_restore_cursor
     call enter_protected_mode
     jmp $
 
 kernel_not_found:
     mov si, msg_not_found
-    call print
-    jmp halt
-
+    jmp fatal
 bad_kernel:
     mov si, msg_badkernel
-    call print
-    jmp halt
-
+    jmp fatal
 bad_fs:
     mov si, msg_badfs
-    call print
-    jmp halt
-
+    jmp fatal
 disk_fail:
     mov si, msg_disk
-    call print
-
+fatal:
+    call slb_log
+    call slb_error_dialog
 halt:
     call floppy_motor_off
     cli
@@ -386,39 +414,74 @@ read_lba_sector:
 
 ; AX=lba, ES:BX=dest
 read_lba_sector_esbx:
-    push ax
-    push bx
-    push cx
-    push dx
-    push si
-
+    pushad
+    movzx eax, ax
+    mov [slb_io_lba_value], eax
+    mov byte [slb_io_attempt], 0
+    mov byte [slb_io_error], 0
+    cmp eax, 2880
+    jae .invalid
+.retry:
+    inc byte [slb_io_attempt]
+    call slb_disk_status
+    mov ax, [slb_io_lba_value]
     xor dx, dx
     mov cx, 18
-    div cx                  ; AX=temp, DX=sector_index
+    div cx
     mov cl, dl
-    inc cl                  ; sector 1..18
-
+    inc cl
     xor dx, dx
     mov si, 2
-    div si                  ; AX=cylinder, DX=head
-
+    div si
     mov ch, al
     mov dh, dl
-    and cl, 0x3F
     mov dl, [boot_drive]
-
+    pushad
+    push ds
+    push es
     mov ax, 0x0201
+    stc
     int 0x13
-
-    pop si
-    pop dx
-    pop cx
-    pop bx
-    pop ax
+    pop es
+    pop ds
+    mov [slb_io_error], ah
+    popad
+    cld
+    jnc .ok
+    call slb_disk_status
+    cmp byte [slb_io_attempt], 3
+    jae .failed
+    SLB_LOG slb_retry_msg
+    pushad
+    push ds
+    push es
+    xor ah, ah
+    mov dl, [boot_drive]
+    int 0x13
+    pop es
+    pop ds
+    popad
+    jmp .retry
+.invalid:
+    mov byte [slb_io_error], 0x04
+.failed:
+    call slb_disk_status
+    popad
+    stc
+    ret
+.ok:
+    mov byte [slb_io_error], 0
+    cmp byte [slb_io_attempt], 1
+    je .return_ok
+    call slb_disk_status
+.return_ok:
+    popad
+    clc
     ret
 
 enter_protected_mode:
     in al, 0x92
+    and al, 0xfe
     or al, 0x02
     out 0x92, al
 
@@ -483,6 +546,17 @@ kernel_entry     dd 0
 clusters_left    dw 0
 extended_kib     dw 0
 
+log_bpb db 'FAT12: reading and validating boot sector / BPB',0
+log_fat db 'FAT12: caching allocation table',0
+log_root db 'FAT12: caching root directory',0
+log_bootdir db 'FAT12: searching /BOOT directory',0
+log_config db 'SLB: reading /BOOT/SLB/SLB.CFG (or defaults)',0
+log_lookup db 'SKRN: locating selected kernel in /BOOT',0
+log_load db 'SKRN: reading FAT12 cluster chain into physical 0x10000',0
+log_validate db 'SKRN: checking signature, architecture, size and entry point',0
+log_mem db 'BIOS: querying extended memory (INT 15h AH=88h)',0
+log_info db 'SLB: building floppy handoff and FAT metadata pointers',0
+log_handoff db 'SLB: enabling A20, switching to protected mode, entering SKRN',0
 msg_not_found db 'SLB: configured SKRN not found', 0
 msg_badkernel db 'Invalid SKRN kernel', 0
 msg_badfs     db 'FAT12 expected', 0

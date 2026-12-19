@@ -45,8 +45,7 @@ slb_read_config:
 .invalid:
     popa
     mov si, slb_bad_config
-    call print
-    jmp halt
+    jmp fatal
 .io_error:
     popa
     jmp disk_fail
@@ -99,7 +98,7 @@ slb_entry_lba:
 
 slb_dir_name db 'SLB        '
 slb_cfg_name db 'SLB     CFG'
-slb_bad_config db 'SLB: invalid /boot/slb/slb.cfg', 13, 10, 0
+slb_bad_config db 'SLB: invalid /boot/slb/slb.cfg',0
 align 2
 slb_dir_buffer times 512 db 0
 slb_cfg_buffer times 520 db 0

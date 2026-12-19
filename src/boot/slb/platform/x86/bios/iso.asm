@@ -1,4 +1,5 @@
 BITS 16
+%include "ui/log_macros.inc"
 ORG 0x7c00
 %define MB_INFO 0x5000
 %define LOAD_BASE 0x00100000
@@ -19,12 +20,17 @@ start:
     sti
     mov [boot_drive], dl
     call slb_screen
+    SLB_LOG log_map
     call slb_memory
+    SLB_LOG log_a20
     call slb_a20
+    SLB_LOG log_iso
     call iso_open
+    SLB_LOG log_config
     call iso_config
     call slb_boot_menu
 
+    SLB_LOG log_lookup
     mov si, iso_kernel_name
     xor bl, bl
     call iso_lookup_boot
@@ -35,6 +41,7 @@ start:
     jbe bad_kernel
     call iso_read_sector
     jc disk_fail
+    SLB_LOG log_validate
     cmp dword [iso_buffer], 'SKRN'
     jne bad_kernel
     cmp word [iso_buffer+4], 1
@@ -66,10 +73,12 @@ start:
     cmp ecx, eax
     jae bad_kernel
     mov [kernel_entry], ecx
+    SLB_LOG log_load
     mov eax, [kernel_lba]
     mov edx, [kernel_bytes]
     mov edi, LOAD_BASE
     call slb_load_file
+    SLB_LOG log_bss
     mov edi, [file_end]
     mov ecx, [kernel_end]
     sub ecx, edi
@@ -79,6 +88,7 @@ start:
 
     ; The early module set is discovered from the actual ISO directory.
     ; Missing optional modules are not synthesized by the bootloader.
+    SLB_LOG log_modules
     mov si, modules_dir
     mov bl, 2
     call iso_lookup_boot
@@ -91,6 +101,7 @@ start:
     mov si, [bx]
     test si, si
     jz .rootfs
+    call slb_log
     mov eax, [modules_lba]
     mov ecx, [modules_bytes]
     xor bl, bl
@@ -105,6 +116,7 @@ start:
     add word [module_cursor], 4
     jmp .module
 .rootfs:
+    SLB_LOG log_rootfs
     mov si, rootfs_name
     xor bl, bl
     call iso_lookup_boot
@@ -118,6 +130,7 @@ start:
     mov si, rootfs_tag
     call add_module
 
+    SLB_LOG log_handoff
     ; Finalize the MB2 information structure and enter the kernel.
     mov di, [mb_next]
     xor eax, eax
@@ -190,16 +203,8 @@ missing_file:
 disk_fail:
     mov si, msg_disk
 fatal:
-    call slb_restore_cursor
-    mov ah, 0x0e
-    xor bx, bx
-    cld
-.print:
-    lodsb
-    test al, al
-    jz .halt
-    int 0x10
-    jmp .print
+    call slb_log
+    call slb_error_dialog
 .halt:
     cli
     hlt
@@ -253,6 +258,17 @@ module_table:
     dw mod_picpit,tag_picpit
     dw mod_fdc,tag_fdc
     dw 0,0
+log_map db 'BIOS: collecting and validating E820 physical memory map',0
+log_a20 db 'CPU: enabling and testing A20 address line',0
+log_iso db 'ISO9660: reading volume descriptor and /BOOT directory',0
+log_config db 'SLB: reading /BOOT/SLB/SLB.CFG (or defaults)',0
+log_lookup db 'SKRN: locating selected kernel in /BOOT',0
+log_validate db 'SKRN: validating header, target architecture and memory bounds',0
+log_load db 'SKRN: copying kernel to physical 0x00100000',0
+log_bss db 'SKRN: clearing BSS and aligning end of kernel',0
+log_modules db 'SMOD: searching early driver modules',0
+log_rootfs db 'ISO9660: loading root filesystem image',0
+log_handoff db 'SLB: finalizing Multiboot2 handoff; entering protected mode',0
 msg_memory db 'SLB: insufficient usable memory or unsupported BIOS memory map',0
 msg_iso db 'SLB: invalid or unsupported ISO9660 media',0
 msg_config db 'SLB: invalid /boot/slb/slb.cfg',0

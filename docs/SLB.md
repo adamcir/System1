@@ -148,3 +148,34 @@ CD backend, not yet a UEFI or USB/HDD boot path. GRUB configuration
 sources and Multiboot2 header remain available as compatibility references.
 
 Build: make run-32, make run-64, make run-img-32.
+
+
+## Boot diagnostics and failure dialog
+
+The BIOS floppy and ISO stage-two loaders show a scrolling 15-line boot
+log, the current boot phase, and a live disk-request status line. The
+status line uses hexadecimal **LBA**, BIOS drive number, attempt number
+(1–3), and BIOS INT 13h **AH** error/status. It is updated before calling
+firmware so that even a BIOS that never returns leaves its last request
+visible. Failed reads are reset/retried up to three total attempts.
+Malformed configuration, missing boot files, invalid SKRN, unsupported
+media/memory and exhausted read retries display a red-titled fatal dialog
+above the log. The floppy motor is switched off after a fatal stage-two
+error. Stage one has a small text-only failure report (LBA and AH) because
+the complete VGA frontend has not been loaded yet.
+
+The log reports actual loading phases, not simulated progress. An early
+firmware hang cannot display a new error dialog until control returns to
+SLB. Kernel diagnostics continue on the configured boot console after
+handoff, including memory setup, VFS mounting, IRQ setup, PID 0/1,
+SPRG validation and process creation. A floppy controller error includes
+the failing LBA and filesystem status. SPRG file read failure is reported
+as I/O error rather than invalid argument; the kernel logs the underlying
+SPRG reason and process launch phase for kernel-originated executions.
+
+For hardware troubleshooting, photograph the complete screen, especially
+the last boot phase and bottom disk-request row.
+
+Run the corrupt-kernel popup regression after building a floppy image:
+
+    python3 tools/tests/qemu_slb_diagnostics.py

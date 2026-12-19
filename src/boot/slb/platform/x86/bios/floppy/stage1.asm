@@ -47,6 +47,9 @@ start:
     sti
 
     mov [boot_drive], dl
+    cld
+    mov si, msg_loading
+    call print
 
     mov bx, 0x7E00
     mov ax, STAGE2_LBA
@@ -64,6 +67,7 @@ start:
     inc ax
     loop .load_loop
 
+    mov dl, [boot_drive]
     jmp 0x0000:0x7E00
 
 read_sector_lba:
@@ -74,6 +78,10 @@ read_sector_lba:
     push dx
     push si
 
+    mov [last_lba], ax
+    mov byte [attempts], 3
+.retry:
+    mov ax, [last_lba]
     xor dx, dx
     mov cx, 18
     div cx              ; AX=temp, DX=sector_index
@@ -90,8 +98,31 @@ read_sector_lba:
 
     mov dl, [boot_drive]
     mov ax, 0x0201
+    push bx
+    push ds
+    push es
+    stc
     int 0x13
-
+    pop es
+    pop ds
+    pop bx
+    jnc .done
+    mov [last_error], ah
+    dec byte [attempts]
+    jz .failed
+    push bx
+    push ds
+    push es
+    xor ah, ah
+    mov dl, [boot_drive]
+    int 0x13
+    pop es
+    pop ds
+    pop bx
+    jmp .retry
+.failed:
+    stc
+.done:
     pop si
     pop dx
     pop cx
@@ -102,24 +133,62 @@ read_sector_lba:
 disk_error:
     mov si, msg_disk
     call print
+    mov ax, [last_lba]
+    call hex16
+    mov si, msg_code
+    call print
+    xor ax, ax
+    mov al, [last_error]
+    call hex16
+    mov dx, 0x3f2
+    mov al, 0x0c
+    out dx, al
     cli
 .hang:
     hlt
     jmp .hang
 
 print:
-    mov ah, 0x0E
+    pusha
+    xor bx, bx
 .next:
     lodsb
     test al, al
     jz .done
+    mov ah, 0x0e
     int 0x10
     jmp .next
 .done:
+    popa
+    ret
+
+hex16:
+    pusha
+    mov cx, 4
+.next:
+    rol ax, 4
+    push ax
+    and al, 15
+    add al, '0'
+    cmp al, '9'
+    jbe .digit
+    add al, 7
+.digit:
+    mov ah, 0x0e
+    xor bx, bx
+    int 0x10
+    pop ax
+    loop .next
+    popa
     ret
 
 boot_drive db 0
-msg_disk db 'Disk read error', 0
+last_lba dw 0
+last_error db 0
+attempts db 0
+msg_loading db 'SLB: Loading stage 2...',13,10,0
+msg_disk db 'SLB stage 1: disk read failed. LBA=',0
+msg_code db ' BIOS AH=',0
 
 times 510-($-$$) db 0
 dw 0xAA55

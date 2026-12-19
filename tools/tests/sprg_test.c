@@ -110,8 +110,14 @@ int main(void) {
     assert(sprg_core_read_image(node, LARGE_SIZE - 1u, &sample, 1u) == SPRG_OK);
     assert(sample == 0x27u);
     assert(sprg_core_read_image(node, 0x100000000ull, &sample, 1u) == SPRG_ERR_TOO_LARGE);
+    assert(sprg_core_read_image(node, LARGE_SIZE, &sample, 1u) == SPRG_ERR_IO);
     sprg_core_close_image(node);
 
+    /* A truncated header is an I/O failure, not an invalid argument. */
+    file_size = 4;
+    assert(sprg_core_validate_file("/bin/test.prg", SPRG_ARCH_I386, &image) == SPRG_ERR_IO);
+    assert(open_count == 0u && pin_count == 0u);
+    v2_image();
     put64(24u, ~(uint64_t)0 - 20u);
     assert(sprg_core_validate_file("/bin/test.prg", SPRG_ARCH_I386, &image) == SPRG_ERR_BAD_HEADER);
     v2_image();

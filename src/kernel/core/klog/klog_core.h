@@ -4,4 +4,6 @@
 __attribute__((noreturn)) void panic_core(const char* msg);
 void klog_info_core(const char* prefix, const char* msg);
 
+void klog_status_core(const char* prefix, const char* msg, int code);
+
 #endif

@@ -58,3 +58,16 @@ void klog_info_core(const char* prefix, const char* msg) {
     tty_puts(msg);
     tty_putc('\n');
 }
+
+void klog_status_core(const char* prefix, const char* msg, int code) {
+    tty_set_color(TTY_YELLOW);
+    klog_timestamp();
+    tty_puts("INFO  ");
+    tty_puts(prefix);
+    tty_puts(": ");
+    tty_puts(msg);
+    tty_puts(" (");
+    if (code < 0) tty_putc('-');
+    klog_put_u32_dec(code < 0 ? 0u - (uint32_t)code : (uint32_t)code);
+    tty_puts(")\n");
+}

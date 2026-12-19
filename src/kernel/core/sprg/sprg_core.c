@@ -51,7 +51,7 @@ int sprg_core_read_image(uint32_t node, uint64_t offset, void* dest, uint32_t si
         if (chunk > SPRG_STREAM_CHUNK) chunk = SPRG_STREAM_CHUNK;
         rc = fs_core_read(node, (uint32_t)offset + done,
                           (char*)buffer + done, chunk, &got);
-        if (rc != FS_OK || got == 0u || got > chunk) return SPRG_ERR_INVALID;
+        if (rc != FS_OK || got == 0u || got > chunk) return SPRG_ERR_IO;
         done += got;
     }
     return SPRG_OK;
@@ -187,14 +187,17 @@ int sprg_core_open_image(const char* path, uint32_t expected_arch,
 
     if (!path || !out_image || !out_node || !sprg_has_prg_suffix(path)) return SPRG_ERR_INVALID;
     rc = fs_core_access(path, 1u);
-    if (rc != FS_OK) return rc == FS_ERR_NOT_FOUND ? SPRG_ERR_NOT_FOUND : SPRG_ERR_INVALID;
+    if (rc != FS_OK) return rc == FS_ERR_NOT_FOUND ? SPRG_ERR_NOT_FOUND : SPRG_ERR_ACCESS;
     rc = fs_core_open(path, FS_O_RDONLY, &node);
-    if (rc != FS_OK) return rc == FS_ERR_NOT_FOUND ? SPRG_ERR_NOT_FOUND : SPRG_ERR_INVALID;
+    if (rc != FS_OK) return rc == FS_ERR_NOT_FOUND ? SPRG_ERR_NOT_FOUND : SPRG_ERR_OPEN;
 
-    if (fs_core_fstat(node, &st) != FS_OK || (st.mode & 0170000u) != FS_MODE_FILE ||
-        fs_core_pin_exec(node) != FS_OK) {
+    if (fs_core_fstat(node, &st) != FS_OK || (st.mode & 0170000u) != FS_MODE_FILE) {
         (void)fs_core_close(node);
-        return SPRG_ERR_INVALID;
+        return SPRG_ERR_STAT;
+    }
+    if (fs_core_pin_exec(node) != FS_OK) {
+        (void)fs_core_close(node);
+        return SPRG_ERR_PIN;
     }
 
     out_image->file_size = st.size;
@@ -250,4 +253,23 @@ int sprg_core_load_file(const char* path, uint32_t expected_arch,
 
     sprg_core_close_image(node);
     return rc;
+}
+
+const char* sprg_core_error_string(int rc) {
+    switch (rc) {
+    case SPRG_ERR_INVALID: return "Invalid SPRG argument/path";
+    case SPRG_ERR_NOT_FOUND: return "SPRG file not found";
+    case SPRG_ERR_TOO_LARGE: return "SPRG size exceeds supported range";
+    case SPRG_ERR_BAD_MAGIC: return "Invalid SPRG signature";
+    case SPRG_ERR_BAD_VERSION: return "Unsupported SPRG version";
+    case SPRG_ERR_BAD_ARCH: return "Wrong SPRG architecture";
+    case SPRG_ERR_BAD_HEADER: return "Invalid SPRG header, segments or entry";
+    case SPRG_ERR_UNSUPPORTED: return "Unsupported SPRG segment type";
+    case SPRG_ERR_IO: return "SPRG file read failed or returned short data";
+    case SPRG_ERR_ACCESS: return "SPRG execute access check failed";
+    case SPRG_ERR_OPEN: return "SPRG file open failed";
+    case SPRG_ERR_STAT: return "SPRG file metadata/type check failed";
+    case SPRG_ERR_PIN: return "SPRG executable pin failed";
+    default: return "Unknown SPRG error";
+    }
 }

@@ -4,9 +4,15 @@
 ; All sectors are 2048 bytes. No Rock Ridge/Joliet parsing is necessary.
 ; EAX=LBA, CF on BIOS error. Preserves registers and segment registers.
 iso_read_sector:
+    mov [slb_io_lba_value], eax
+    mov byte [slb_io_error], 0
+    mov byte [slb_io_attempt], 0
     cmp eax, [iso_blocks]
     jae .bad
     mov [iso_dap+8], eax
+.retry:
+    inc byte [slb_io_attempt]
+    call slb_disk_status
     mov word [iso_dap+2], 1
     pushad
     push ds
@@ -14,14 +20,41 @@ iso_read_sector:
     mov si, iso_dap
     mov dl, [boot_drive]
     mov ah, 0x42
+    stc
+    int 0x13
+    pop es
+    pop ds
+    mov [slb_io_error], ah
+    popad
+    cld
+    jnc .ok
+    call slb_disk_status
+    cmp byte [slb_io_attempt], 3
+    jae .failed
+    SLB_LOG slb_retry_msg
+    pushad
+    push ds
+    push es
+    xor ah, ah
+    mov dl, [boot_drive]
     int 0x13
     pop es
     pop ds
     popad
-    cld
-    ret
+    jmp .retry
 .bad:
+    mov byte [slb_io_error], 0x04
+.failed:
+    call slb_disk_status
     stc
+    ret
+.ok:
+    mov byte [slb_io_error], 0
+    cmp byte [slb_io_attempt], 1
+    je .return_ok
+    call slb_disk_status
+.return_ok:
+    clc
     ret
 
 ; EAX extent, EDX bytes, check that all sectors lie in the volume.

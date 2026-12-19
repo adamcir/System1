@@ -29,6 +29,11 @@
 #define SPRG_ERR_BAD_ARCH -6
 #define SPRG_ERR_BAD_HEADER -7
 #define SPRG_ERR_UNSUPPORTED -8
+#define SPRG_ERR_IO -9
+#define SPRG_ERR_ACCESS -10
+#define SPRG_ERR_OPEN -11
+#define SPRG_ERR_STAT -12
+#define SPRG_ERR_PIN -13
 
 typedef struct {
     uint32_t type;
@@ -54,6 +59,7 @@ typedef struct {
 int sprg_core_open_image(const char* path, uint32_t expected_arch,
                          sprg_image_t* out_image, uint32_t* out_node);
 void sprg_core_close_image(uint32_t node);
+const char* sprg_core_error_string(int rc);
 int sprg_core_read_image(uint32_t node, uint64_t offset, void* dest, uint32_t size);
 int sprg_core_validate_file(const char* path, uint32_t expected_arch, sprg_image_t* out_image);
 int sprg_core_load_file(const char* path, uint32_t expected_arch,

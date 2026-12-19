@@ -19,6 +19,7 @@
 int bootstrap_init(uint32_t boot_magic, uint32_t boot_info_ptr) {
     (void)boot_magic;
     (void)boot_info_ptr;
+    klog_info("bootstrap", "Initializing process table (PID 0 kernel context)");
     process_init();
     klog_info("system", "Copyright (c) 2026 Adam Cir (Adava), Adava Software, Adava Development.");
     klog_info("bootstrap", "Kernel Bootstrap started");
@@ -28,7 +29,9 @@ int bootstrap_init(uint32_t boot_magic, uint32_t boot_info_ptr) {
         disk_name[3] = (char)('0' + i);
         if (block_core_find_device(disk_name)) (void)block_core_scan_mbr(disk_name);
     }
+    klog_info("bootstrap", "Registering device filesystem");
     devfs_init();
+    klog_info("bootstrap", "Installing syscall interface");
     syscall_init();
 
     /* VFS smoke test: devfs and procfs are live virtual mounts, not files
@@ -91,21 +94,28 @@ static void init_path(char* out) {
 }
 int bootstrap_start_shell(void) {
     char path[FS_PATH_CAP]; int rc;
+    klog_info("bootstrap", "Loading user accounts, groups and permissions");
     account_core_init();
     group_core_init();
     fs_core_perm_init();
+    klog_info("bootstrap", "Reading init target from /etc/kernel.cfg");
     init_path(path);
+    klog_info("init", path);
     if(path[0]=='/') {
+        klog_info("init", "Opening SPRG and creating PID 1");
         rc=usermode_start_init(path);
         if(rc==1) {
             klog_info("bootstrap","System Init started (PID 1)");
+            klog_info("scheduler", "PID 1 runnable; PID 0 entering scheduler idle loop");
             for(;;)usermode_pause();
         }
+        klog_status("init", "PID 1 launch failed, return code", rc);
     }
     klog_info("bootstrap","No init; kernel-only mode");
     if(account_core_has_password("root")==0) {
         klog_info("bootstrap","Entering Kernel Shell (passwordless root)");
         return 0;
     }
+    klog_info("bootstrap", "Recovery shell denied: root authentication required; idling");
     for(;;)usermode_pause();
 }

@@ -153,6 +153,7 @@ static void gdt_set(uint32_t index, uint32_t base, uint32_t limit,
 }
 
 static int sprg_error_to_posix(int rc) {
+    if (rc == SPRG_ERR_IO) return -POSIX_EIO;
     if (rc == SPRG_ERR_NOT_FOUND) return -POSIX_ENOENT;
     if (rc == SPRG_ERR_TOO_LARGE) return -POSIX_ENOSPC;
     if (rc == SPRG_ERR_BAD_MAGIC || rc == SPRG_ERR_BAD_VERSION ||
@@ -466,6 +467,7 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     task_t replacement;
     uint32_t flags;
     int rc, user = parent->pid != 0u;
+    const char* phase = "Finding a free task slot";
     if ((rc = copy_arg(path_copy, path, sizeof(path_copy), user)) < 0) return rc;
     if (elevated) {
         /* Only canonical commands from the system-owned /bin directory.
@@ -503,6 +505,7 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     av[ac] = 0; ev[ec] = 0;
     flags = irq_save();
     scheduler_prepare();
+    if (!user) klog_info("exec", path_copy);
     for (i = 1u; i < PROCESS_MAX; ++i) {
         if (&tasks[i] != running && tasks[i].proc && tasks[i].detached &&
             tasks[i].proc->state == PROCESS_STATE_ZOMBIE) reap_task(&tasks[i]);
@@ -510,8 +513,16 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     }
     if (replace) { zero_bytes(&replacement, sizeof(replacement)); t = &replacement; }
     if (!t) { rc = -POSIX_ENOSPC; goto done; }
+    phase = "Opening and validating SPRG";
+    if (!user) klog_info("exec", phase);
     rc = sprg_core_open_image(path_copy, SPRG_ARCH_I386, &image, &node);
-    if (rc != SPRG_OK) { rc = sprg_error_to_posix(rc); goto done; }
+    if (rc != SPRG_OK) {
+        if (!user) klog_status("sprg", sprg_core_error_string(rc), rc);
+        rc = sprg_error_to_posix(rc);
+        goto done;
+    }
+    phase = "Validating SPRG address ranges and allocating user memory";
+    if (!user) klog_info("exec", phase);
     if (image.version == SPRG_VERSION_V2) {
         if (!image_fits_slot(&image, USER_VM_BASE, USER_VM_IMAGE_END)) {
             sprg_core_close_image(node);
@@ -539,16 +550,22 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
         if (!t->backing) { rc = -POSIX_ENOSPC; goto done; }
         zero_bytes((void*)t->backing, TASK_USER_SIZE);
     }
+    phase = "Allocating kernel stack";
     if (!replace) {
         t->stack = (uintptr_t)mm_core_alloc_pages(USERMODE_KERNEL_STACK_SIZE / 4096u);
         if (!t->stack) { rc = -POSIX_ENOSPC; goto done; }
         zero_bytes((void*)t->stack, USERMODE_KERNEL_STACK_SIZE);
     }
+    phase = t->vm ? "Preparing SPRG v2 demand-paged initial stack" : "Loading SPRG v1 segments and initial stack";
+    if (!user) klog_info("exec", phase);
     task_select_memory(t);
     rc = 0;
     if (!t->vm) {
         rc = sprg_load_file(path_copy, SPRG_ARCH_I386, pmin, pmax, &image);
-        if (rc != SPRG_OK) rc = sprg_error_to_posix(rc);
+        if (rc != SPRG_OK) {
+            if (!user) klog_status("sprg", sprg_core_error_string(rc), rc);
+            rc = sprg_error_to_posix(rc);
+        }
     }
     if (!rc) rc = build_initial_stack(smin, stop, path_copy, av, ev, &sp);
     task_select_memory(running);
@@ -566,6 +583,8 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
         __asm__ volatile ("frstor (%0)" : : "r"(running->fx) : "memory");
         usermode_i386_enter(parent->entry_ip, parent->user_sp);
     }
+    phase = "Creating process table entry / attaching tty";
+    if (!user) klog_info("exec", phase);
     child = process_core_spawn_exec(path_copy, image.arch, image.entry,
                                     image.segment_count, image.file_size, sp);
     if (!child) { rc = -POSIX_ENOSPC; goto done; }
@@ -609,6 +628,10 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     if (out) *out = t;
     rc = (int)child->pid;
 done:
+    if (!user) {
+        if (rc < 0) klog_status("exec", phase, rc);
+        else klog_status("exec", "Process runnable, PID", rc);
+    }
     if (rc < 0 && t && !t->proc) {
         task_release_memory(t);
         if (t->stack) mm_core_free_pages((void*)t->stack, USERMODE_KERNEL_STACK_SIZE / 4096u);

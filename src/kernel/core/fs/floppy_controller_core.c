@@ -1,6 +1,7 @@
 #include "floppy_controller.h"
 #include "fs_core.h"
 #include "block_core.h"
+#include "klog.h"
 
 /* Common sector-device adapter. No I/O ports or PC-specific DMA here. */
 static const system_floppy_controller_ops_t* controller;
@@ -60,7 +61,11 @@ int floppy_controller_read_sector(void* buffer, uint32_t lba) {
     {
         uint32_t i;
         int rc = controller->read_sector(dma_sector, lba);
-        if (rc != FS_OK) return rc;
+        if (rc != FS_OK) {
+            klog_status("fdc", "Sector read failed, LBA", (int)lba);
+            klog_status("fdc", "Controller FS status", rc);
+            return rc;
+        }
         for (i = 0u; i < 512u; ++i) ((uint8_t*)buffer)[i] = dma_sector[i];
         return FS_OK;
     }
