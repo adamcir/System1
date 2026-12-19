@@ -11,6 +11,8 @@
 #include "vfs_core.h"
 #include "mount_core.h"
 #include "floppy_controller.h"
+#include "floppy_boot.h"
+#include "klog.h"
 #include "paging.h"
 #include "pseudo_fs.h"
 
@@ -35,20 +37,6 @@ typedef enum {
 } fs_media_kind_t;
 
 typedef struct {
-    uint32_t boot_drive;
-    uint32_t kernel_load_addr;
-    uint32_t kernel_size_bytes;
-    uint32_t boot_sector_addr;
-    uint32_t fat_addr;
-    uint32_t root_dir_addr;
-    uint32_t fat_lba;
-    uint32_t fat_sectors;
-    uint32_t root_lba;
-    uint32_t root_sectors;
-    uint32_t floppy_image_addr;
-} fs_floppy_boot_info_t;
-
-typedef struct {
     uint32_t type;
     uint32_t size;
 } fs_mb2_tag_t;
@@ -61,8 +49,10 @@ typedef struct {
 } fs_mb2_module_tag_t;
 
 static block_device_t g_boot_floppy_device;
-static fs_floppy_boot_info_t g_boot_floppy_info_copy;
-static fs_floppy_boot_info_t* g_boot_floppy_info = 0;
+static floppy_boot_info_t g_boot_floppy_info_copy;
+static floppy_boot_info_t* g_boot_floppy_info = 0;
+static uint32_t g_floppy_cache_sectors;
+static uint8_t g_floppy_cache_stale;
 static block_device_t g_mb2_module_device;
 static uint32_t g_mb2_module_start = 0u;
 static uint32_t g_mb2_module_size = 0u;
@@ -119,7 +109,7 @@ static void fs_copy_bytes(uint8_t* dst, const uint8_t* src, uint32_t len) {
 static int fs_cached_floppy_read(block_device_t* dev, uint32_t lba, uint32_t count, void* buffer) {
     uint32_t i;
     uint8_t* out = (uint8_t*)buffer;
-    fs_floppy_boot_info_t* info = (fs_floppy_boot_info_t*)dev->ctx;
+    floppy_boot_info_t* info = (floppy_boot_info_t*)dev->ctx;
 
     if (info == 0 || buffer == 0) {
         return FS_ERR_INVALID;
@@ -128,6 +118,11 @@ static int fs_cached_floppy_read(block_device_t* dev, uint32_t lba, uint32_t cou
     for (i = 0u; i < count; ++i) {
         uint32_t current_lba = lba + i;
         uint8_t* dst = out + (i * 512u);
+
+        if (current_lba < g_floppy_cache_sectors) {
+            fs_copy_bytes(dst, (const uint8_t*)(uintptr_t)info->floppy_image_addr + current_lba * 512u, 512u);
+            continue;
+        }
 
         if (current_lba == 0u) {
             fs_copy_bytes(dst, (const uint8_t*)(uintptr_t)info->boot_sector_addr, 512u);
@@ -147,7 +142,7 @@ static int fs_cached_floppy_read(block_device_t* dev, uint32_t lba, uint32_t cou
         }
 
         {
-            int rc = floppy_controller_read_sector(dst, current_lba);
+            int rc = floppy_controller_read_drive(info->boot_drive, dst, current_lba);
             if (rc != FS_OK) {
                 return rc;
             }
@@ -160,7 +155,7 @@ static int fs_cached_floppy_read(block_device_t* dev, uint32_t lba, uint32_t cou
 static int fs_cached_floppy_write(block_device_t* dev, uint32_t lba, uint32_t count, const void* buffer) {
     uint32_t i;
     const uint8_t* in = (const uint8_t*)buffer;
-    fs_floppy_boot_info_t* info = (fs_floppy_boot_info_t*)dev->ctx;
+    floppy_boot_info_t* info = (floppy_boot_info_t*)dev->ctx;
 
     if (info == 0 || buffer == 0) {
         return FS_ERR_INVALID;
@@ -171,6 +166,32 @@ static int fs_cached_floppy_write(block_device_t* dev, uint32_t lba, uint32_t co
         const uint8_t* src = in + (i * 512u);
         int rc;
 
+        /* Write-through: compare cached sectors before overwriting. A media
+         * swap or external change must not silently overwrite different data.
+         * This is a consistency check, not a unique physical-disk identifier. */
+        if (current_lba < g_floppy_cache_sectors) {
+            uint8_t physical[512];
+            const uint8_t* cached = (const uint8_t*)(uintptr_t)info->floppy_image_addr + current_lba * 512u;
+            if (g_floppy_cache_stale) return FS_ERR_BUSY;
+            rc = floppy_controller_read_drive(info->boot_drive, physical, current_lba);
+            if (rc != FS_OK) return rc;
+            for (uint32_t j = 0u; j < 512u; ++j) {
+                if (physical[j] != cached[j]) {
+                    g_floppy_cache_stale = 1u;
+                    klog_status("fat12", "Media changed; cached writes disabled, LBA", (int)current_lba);
+                    return FS_ERR_BUSY;
+                }
+            }
+        }
+        /* Never publish a new cached sector until the physical driver
+         * confirms the write. Swap tail is not cached. */
+        rc = floppy_controller_write_drive(info->boot_drive, src, current_lba);
+        if (rc != FS_OK) return rc;
+
+        if (current_lba < g_floppy_cache_sectors) {
+            fs_copy_bytes((uint8_t*)(uintptr_t)info->floppy_image_addr + current_lba * 512u, src, 512u);
+            fat12_core_invalidate_ram_index();
+        }
         if (current_lba == 0u && info->boot_sector_addr != 0u) {
             fs_copy_bytes((uint8_t*)(uintptr_t)info->boot_sector_addr, src, 512u);
         } else if (current_lba >= info->fat_lba && current_lba < (info->fat_lba + info->fat_sectors)) {
@@ -179,11 +200,6 @@ static int fs_cached_floppy_write(block_device_t* dev, uint32_t lba, uint32_t co
         } else if (current_lba >= info->root_lba && current_lba < (info->root_lba + info->root_sectors)) {
             uint32_t offset = (current_lba - info->root_lba) * 512u;
             fs_copy_bytes((uint8_t*)((uintptr_t)info->root_dir_addr + offset), src, 512u);
-        }
-
-        rc = floppy_controller_write_sector(src, current_lba);
-        if (rc != FS_OK) {
-            return rc;
         }
     }
 
@@ -269,12 +285,37 @@ static void fs_install_bootmedia_device(void) {
                   (const uint8_t*)(uintptr_t)g_boot_info_ptr, sizeof(g_boot_floppy_info_copy));
     g_boot_floppy_info = &g_boot_floppy_info_copy;
     floppy_controller_reset();
+    g_floppy_cache_sectors = 0u;
+    g_floppy_cache_stale = 0u;
+    if (g_boot_floppy_info->boot_drive > 1u) return;
+    if (g_boot_floppy_info->floppy_image_addr == FLOPPY_CACHE_BASE &&
+        g_boot_floppy_info->extended_kib >= FLOPPY_CACHE_MIN_KIB &&
+        paging_identity_limit() >= FLOPPY_CACHE_BASE + FLOPPY_CACHE_BYTES) {
+        const uint8_t* bpb = (const uint8_t*)(uintptr_t)FLOPPY_CACHE_BASE;
+        uint32_t total = (uint32_t)bpb[19] | (uint32_t)bpb[20] << 8;
+        if (!total) total = (uint32_t)bpb[32] | (uint32_t)bpb[33] << 8 |
+                            (uint32_t)bpb[34] << 16 | (uint32_t)bpb[35] << 24;
+        if (total && total <= 2880u && bpb[510] == 0x55u && bpb[511] == 0xaau)
+            g_floppy_cache_sectors = total;
+    }
+    if (g_floppy_cache_sectors)
+        klog_status("fat12", "RAM-cached volume sectors", (int)g_floppy_cache_sectors);
+    else klog_info("fat12", "Streaming physical floppy sectors (no full cache)");
     g_boot_floppy_device.sector_size = 512u;
     g_boot_floppy_device.sector_count = 2880u;
     g_boot_floppy_device.ctx = g_boot_floppy_info;
     g_boot_floppy_device.read = fs_cached_floppy_read;
     g_boot_floppy_device.write = fs_cached_floppy_write;
-    block_core_set_root_device(&g_boot_floppy_device);
+    /* Make the raw device and mounted root share the same block object.
+     * This keeps alias writes coherent, and the mount layer can detect
+     * attempts to mount the same disk twice. */
+    char device_name[] = "fd0";
+    device_name[2] += (char)g_boot_floppy_info->boot_drive;
+    block_device_t* registered = block_core_find_device(device_name);
+    if (registered) {
+        *registered = g_boot_floppy_device;
+        block_core_set_root_device(registered);
+    } else block_core_set_root_device(&g_boot_floppy_device);
 }
 
 static int fs_mount_media_driver(const vfs_driver_t* driver) {
@@ -863,6 +904,15 @@ int fs_core_mount_boot_media(void) {
      * is available, it becomes the active root directly. This avoids metadata
      * mirroring and makes writes visible on writable media immediately.
      */
+    if (g_floppy_cache_sectors && g_media_kind == FS_MEDIA_FAT12 &&
+        g_boot_floppy_info->fat_lba < g_floppy_cache_sectors &&
+        g_boot_floppy_info->fat_sectors <= g_floppy_cache_sectors - g_boot_floppy_info->fat_lba) {
+        const uint8_t* fat = (const uint8_t*)(uintptr_t)FLOPPY_CACHE_BASE +
+                             g_boot_floppy_info->fat_lba * 512u;
+        rc = fat12_core_enable_ram_index(fat, g_boot_floppy_info->fat_sectors * 512u);
+        klog_info("fat12", rc == FS_OK ? "FAT cluster and directory lookup indexes ready" :
+                                        "FAT index unavailable; using cached sectors");
+    }
     g_root_driver = g_media_driver;
     mount_core_set_root(g_root_driver);
     process_core_set_cwd(process_core_current(), "/");

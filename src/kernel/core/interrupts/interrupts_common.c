@@ -3,6 +3,7 @@
 #include "irq_chip.h"
 #include "pcspeaker.h"
 #include "process_core.h"
+#include "floppy_controller.h"
 
 
 void interrupts_common_state_reset(interrupts_common_state_t* state) {
@@ -31,6 +32,7 @@ void interrupts_common_pit_init(uint32_t hz) {
 void interrupts_common_timer_irq(interrupts_common_state_t* state) {
     state->timer_ticks++;
     pcspeaker_tick();
+    floppy_controller_tick();
     process_core_tick();
 }
 

@@ -25,7 +25,7 @@ class DriverBoundaries(unittest.TestCase):
         driver = (KERNEL / "drivers/pc/floppy_fdc.c").read_text(encoding="utf-8")
         self.assertNotIn("FDC_DOR", core)
         self.assertNotIn("fs_fdc_", core)
-        self.assertIn("floppy_controller_read_sector", core)
+        self.assertIn("floppy_controller_read_drive", core)
         self.assertIn("pc_fdc_transfer_sector", driver)
         self.assertIn("floppy_controller_register", driver)
 

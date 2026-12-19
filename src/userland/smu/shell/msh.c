@@ -32,6 +32,7 @@ static char g_motd_file[MOTD_PATH_CAP] = "/etc/motd";
 static unsigned g_prompt_mode = PROMPT_MODE_CWD;
 static unsigned g_banner = 0u;
 static unsigned g_history_max_bytes = 3072u;
+static unsigned g_history_persist = 1u;
 
 static char g_history[HISTORY_CAP][LINE_CAP];
 static unsigned g_history_count;
@@ -74,7 +75,7 @@ static unsigned parse_uint(const char* s, unsigned fallback) {
 }
 
 static void load_config(void) {
-    char buf[320];
+    char buf[512];
     char value[96];
     int fd = open("/etc/msh.cfg", O_RDONLY);
     int n;
@@ -112,6 +113,9 @@ static void load_config(void) {
             g_banner = u_streq(value, "0") ? 0u : 1u;
         } else if (key_matches(buf, start, end, "history_file")) {
             copy_value(g_history_file, sizeof(g_history_file), buf, start, end, 12u);
+        } else if (key_matches(buf, start, end, "history_persist")) {
+            copy_value(value, sizeof(value), buf, start, end, 15u);
+            g_history_persist = !u_streq(value, "0");
         } else if (key_matches(buf, start, end, "history_max_bytes")) {
             copy_value(value, sizeof(value), buf, start, end, 17u);
             g_history_max_bytes = parse_uint(value, 3072u);
@@ -212,7 +216,7 @@ static void append_history(const char* line) {
     int fd;
     int end;
 
-    if (line == 0 || line[0] == '\0' || g_history_file[0] == '\0' ||
+    if (!g_history_persist || line == 0 || line[0] == '\0' || g_history_file[0] == '\0' ||
         g_history_max_bytes == 0u) return;
 
     len = u_strlen(line);
@@ -817,7 +821,7 @@ static int execute_tokens(int count, int* want_exit) {
 
         if (should_run) {
             last = run_segment(start, end, want_exit);
-            if (*want_exit) return last;
+            if (*want_exit || last == 130) return last;
         }
 
         if (end >= (unsigned)count) break;
@@ -864,7 +868,7 @@ static int run_script(const char* path, int optional, int* want_exit) {
                 line[len] = 0;
                 if (len) rc = run_line(line, want_exit);
                 len = 0u;
-                if (*want_exit) goto done;
+                if (*want_exit || rc == 130) goto done;
             } else {
                 if (ch == 0 || len + 1u >= sizeof(line)) {
                     u_err("msh: invalid or overlong script line\n");
@@ -928,7 +932,9 @@ int main(int argc, char** argv, char** envp) {
 
     for (;;) {
         print_prompt();
+        (void)ioctl(STDIN_FILENO, TIOCSINTR, 0u);
         n = read_line(line, sizeof(line));
+        (void)ioctl(STDIN_FILENO, TIOCSINTR, 1u);
         if (n < 0) { u_err("msh: input failed\n"); return 1; }
         if (!n) continue;
         append_history(line);

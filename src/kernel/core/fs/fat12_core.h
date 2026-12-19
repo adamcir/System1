@@ -6,6 +6,8 @@
 
 typedef struct fat12_volume fat12_volume_t;
 int fat12_core_mount(block_device_t* dev);
+int fat12_core_enable_ram_index(const uint8_t* fat, uint32_t bytes);
+void fat12_core_invalidate_ram_index(void);
 int fat12_core_create_volume(block_device_t* dev, fat12_volume_t** out);
 void fat12_core_select_volume(fat12_volume_t* volume);
 int fat12_core_enable_write(fat12_volume_t* volume);

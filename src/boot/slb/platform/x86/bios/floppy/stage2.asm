@@ -5,6 +5,10 @@ ORG 0x7E00
 %define KERNEL_LOAD_SEG 0x1000
 %define BOOT_INFO_SEG   0x9000
 %define FLOPPY_MAGIC    0x53314D47
+%define CACHE_BASE      0x00100000
+%define CACHE_MIN_KIB   6144       ; 6 MiB usable extended RAM; typically 8 MiB installed
+%define MEMORY_LIMIT    0x01000000 ; must match floppy kernel paging cap
+%define BOUNCE_SEG      0x6000     ; after maximum SKRN extent; before boot info
 
 start:
     cli
@@ -66,19 +70,35 @@ start:
     mov [root_dir_sectors], ax
 
     mov ax, [boot_sector + 14] ; reserved sectors
+    test ax, ax
+    jz bad_fs
+    cmp ax, 2880
+    jae bad_fs
     mov [fat_lba], ax
 
     ; root_lba = fat_lba + num_fats * sectors_per_fat
     mov ax, [num_fats]
     mul word [sectors_per_fat]
     add ax, [fat_lba]
+    jc bad_fs
     mov [root_lba], ax
 
     ; data_lba = root_lba + root_dir_sectors
     mov ax, [root_lba]
     add ax, [root_dir_sectors]
-    cmp ax, 2880
+    jc bad_fs
+    mov dx, [boot_sector+19] ; FAT volume may end before swap tail
+    test dx, dx
+    jnz .volume_size
+    cmp word [boot_sector+34], 0
+    jne bad_fs
+    mov dx, [boot_sector+32]
+.volume_size:
+    cmp dx, 2880
+    ja bad_fs
+    cmp ax, dx
     jae bad_fs
+    mov [volume_sectors], dx
     mov [data_lba], ax
 
     SLB_LOG log_fat
@@ -152,6 +172,7 @@ boot_dir_found:
     jc disk_fail
 
     SLB_LOG log_config
+    mov byte [slb_timeout], 0 ; default to immediate floppy boot
     call slb_read_config
     call slb_boot_menu
 
@@ -225,6 +246,9 @@ kernel_found:
     ; lba = data_lba + cluster - 2
     sub ax, 2
     add ax, [data_lba]
+    jc bad_kernel
+    cmp ax, [volume_sectors]
+    jae bad_kernel
 
     mov bx, 0
     mov es, [load_segment]
@@ -276,23 +300,28 @@ done_loading:
     cmp edx, eax
     jae bad_kernel
     mov [kernel_entry], edx
-    call floppy_motor_off
     SLB_LOG log_mem
-    ; BIOS extended memory in KiB above 1 MiB.
-    push ds
-    mov ah, 0x88
-    int 0x15
-    pop ds
-    jc .no_extended
-    mov [extended_kib], ax
-    jmp .have_extended
-.no_extended:
-    mov word [extended_kib], 0
-.have_extended:
-
-    ; Do not mirror the 1.44 MB floppy into RAM. The loader keeps only
-    ; boot/FAT/root metadata in low memory; the kernel streams other sectors
-    ; from the physical floppy controller on demand.
+    call query_extended_memory
+    call enable_a20
+    jc a20_fail
+    mov ax, [extended_kib]
+    cmp ax, CACHE_MIN_KIB
+    jb .stream
+    SLB_LOG log_prefetch
+    call prefetch_volume
+    jc .prefetch_fail
+    mov dword [image_addr], CACHE_BASE
+    SLB_LOG log_prefetch_ok
+    jmp .finish
+.prefetch_fail:
+    ; A failed full read never exposes a partially filled cache. Keep the
+    ; low-memory metadata and allow the kernel to enter recovery mode.
+    SLB_LOG log_prefetch_fail
+    jmp .finish
+.stream:
+    SLB_LOG log_lowmem
+.finish:
+    call floppy_motor_off
 
     SLB_LOG log_info
     ; Fill boot_info at BOOT_INFO_SEG:0
@@ -335,12 +364,12 @@ done_loading:
     mov ax, [root_dir_sectors]
     stosd
 
-    ; Member 11: floppy_image_addr
-    ; Zero means there is intentionally no full-disk RAM mirror.
-    xor eax, eax
+    ; Member 11: floppy_image_addr, zero for streaming fallback.
+    mov eax, [image_addr]
     stosd
 
     ; Member 12: extended memory size in KiB.
+    xor eax, eax
     mov ax, [extended_kib]
     stosd
 
@@ -357,6 +386,9 @@ bad_kernel:
     jmp fatal
 bad_fs:
     mov si, msg_badfs
+    jmp fatal
+a20_fail:
+    mov si, msg_a20
     jmp fatal
 disk_fail:
     mov si, msg_disk
@@ -414,6 +446,8 @@ read_lba_sector:
 
 ; AX=lba, ES:BX=dest
 read_lba_sector_esbx:
+    mov byte [io_count], 1
+read_lba_sectors_esbx:
     pushad
     movzx eax, ax
     mov [slb_io_lba_value], eax
@@ -439,7 +473,8 @@ read_lba_sector_esbx:
     pushad
     push ds
     push es
-    mov ax, 0x0201
+    mov ah, 0x02
+    mov al, [io_count]
     stc
     int 0x13
     pop es
@@ -480,11 +515,6 @@ read_lba_sector_esbx:
     ret
 
 enter_protected_mode:
-    in al, 0x92
-    and al, 0xfe
-    or al, 0x02
-    out 0x92, al
-
     cli
     lgdt [gdt_ptr]
 
@@ -525,6 +555,7 @@ gdt_start:
     dq 0x0000000000000000
     dq 0x00CF9A000000FFFF
     dq 0x00CF92000000FFFF
+    dq 0x00009A000000FFFF ; 16-bit protected-mode code for flat FS
 gdt_end:
 
 gdt_ptr:
@@ -545,6 +576,15 @@ kernel_size      dd 0
 kernel_entry     dd 0
 clusters_left    dw 0
 extended_kib     dw 0
+volume_sectors   dw 0
+image_addr       dd 0
+io_count         db 1
+cache_lba        dw 0
+cache_dest       dd 0
+map_usable       dd 0x100000
+map_ceiling      dd MEMORY_LIMIT
+map_calls        dw 0
+map_entry        times 24 db 0
 
 log_bpb db 'FAT12: reading and validating boot sector / BPB',0
 log_fat db 'FAT12: caching allocation table',0
@@ -554,18 +594,24 @@ log_config db 'SLB: reading /BOOT/SLB/SLB.CFG (or defaults)',0
 log_lookup db 'SKRN: locating selected kernel in /BOOT',0
 log_load db 'SKRN: reading FAT12 cluster chain into physical 0x10000',0
 log_validate db 'SKRN: checking signature, architecture, size and entry point',0
-log_mem db 'BIOS: querying extended memory (INT 15h AH=88h)',0
+log_mem db 'BIOS: checking contiguous extended memory (E820 / AH=88h)',0
+log_prefetch db 'FAT12: prefetching volume by track into RAM (0x00100000)',0
+log_prefetch_ok db 'FAT12: RAM snapshot complete; switching floppy motor off',0
+log_prefetch_fail db 'WARN: prefetch failed; using streaming recovery mode',0
+log_lowmem db 'FAT12: low memory, using streaming mode',0
 log_info db 'SLB: building floppy handoff and FAT metadata pointers',0
 log_handoff db 'SLB: enabling A20, switching to protected mode, entering SKRN',0
 msg_not_found db 'SLB: configured SKRN not found', 0
 msg_badkernel db 'Invalid SKRN kernel', 0
 msg_badfs     db 'FAT12 expected', 0
 msg_disk      db 'Disk read failure', 0
+msg_a20       db 'Unable to enable A20 address line',0
 boot_dir_name db 'BOOT       '
 
 %include "ui/vga16.inc"
 %include "core/config.inc"
 %include "platform/x86/bios/floppy_config.inc"
+%include "platform/x86/bios/floppy_prefetch.inc"
 
 align 2
 boot_sector:     times 512 db 0

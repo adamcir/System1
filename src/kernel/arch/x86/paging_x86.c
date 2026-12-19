@@ -5,14 +5,15 @@
 #include "paging_core.h"
 #include "klog.h"
 #include "tty.h"
+#include "floppy_boot.h"
 
 #define MB2_BOOTLOADER_MAGIC 0x36D76289u
 #define FLOPPY_MAGIC 0x53314D47u
 
 #define PAGE_SIZE 4096u
 #if defined(SYSTEM1_FLOPPY_BOOT)
-#define PAGING_IDENTITY_LIMIT 0x00400000u
-#define X86_PT_COUNT 1u
+#define PAGING_IDENTITY_LIMIT FLOPPY_IDENTITY_LIMIT
+#define X86_PT_COUNT (FLOPPY_IDENTITY_LIMIT / 0x00400000u)
 #else
 #define PAGING_IDENTITY_LIMIT 0x04000000u
 #define X86_PT_COUNT 16u

@@ -19,7 +19,7 @@ The x86-64 and both i386 profiles schedule independent Ring 3 SPRG processes on 
   Detached tasks are reaped after switching away, and orphaned children are
   reparented to PID 1. User faults end the task rather than freezing every task.
 - SPRG v1 remains a low-address, 64 KiB-file format. This is not a full
-  demand-paged virtual-memory system. No SMP, general Unix signals, or job-control groups yet. Accounts and groups are implemented separately; see [Logon](logon.md).
+  demand-paged virtual-memory system. No SMP, general catchable Unix signals, or POSIX job control yet. Accounts and groups are implemented separately; see [Logon](logon.md).
 
 ## SMU commands
 
@@ -34,6 +34,13 @@ The x86-64 and both i386 profiles schedule independent Ring 3 SPRG processes on 
 Higher numbers mean higher scheduling weight, unlike Unix nice. kill (with or
 without -9) and killall currently force termination; they do not deliver a
 catchable SIGTERM. PID 1 cannot be killed or reprioritized.
+
+Ctrl+C aborts the foreground synchronous command (status 130, signal 2
+in wait status) and its forked job members on that terminal, including
+CPU-only loops and sleeping calls. It does not kill the login shell or
+an independent terminal. Interactive applications may disable automatic
+interrupt delivery via TIOCSINTR to handle Ctrl+C as an ordinary key
+(e.g. AdaText dialogs); this is per-process and resets on exec.
 
 top samples PIT ticks per process over an interval and sorts by measured CPU
 share. It exits on q or Ctrl-C. This is tick-based CPU accounting, not an
@@ -59,8 +66,8 @@ needed to validate context switching, paging, UART and syscall integration.
 
 ## Floppy boot and independent terminals
 
-The standard command is `make run-img-32`. QEMU defaults to 4 MiB RAM. VGA runs the local Logon; use `make run-img-32 QEMUFLP="qemu-system-i386 -m 4M -serial stdio"` for an interactive COM1 Logon in the host terminal. There is no separate serial boot target or console-selection setting.
+The standard command is `make run-img-32`. QEMU defaults to 8 MiB RAM. VGA runs the local Logon; use `make run-img-32 QEMUFLP="qemu-system-i386 -m 8M -serial stdio"` for an interactive COM1 Logon in the host terminal. There is no separate serial boot target or console-selection setting.
 
-The image remains a 1.44 MB FAT12 floppy. The kernel still links below 0x60000 and its paging tables cover the first 4 MiB. The BIOS extended-memory size is passed by stage2 and the allocator uses only reported memory above 1 MiB. The floppy profile has eight process slots (including PID 1); a 1 MiB-only machine no longer has enough memory to start userspace with this scheduler and falls back to KSh. The previous single-shell 1 MiB profile is not retained in this build. The same scheduler and 32-bit context switch as the ISO profile are used. FDC I/O remains synchronous and can briefly delay both terminals. Boot messages stay on tty1; shell I/O is not mirrored.
+The image remains a 1.44 MB FAT12 floppy. The kernel still links below 0x60000 and its paging tables cover the first 16 MiB. The BIOS extended-memory size is passed by stage2 and the allocator uses only reported memory above 1 MiB. The floppy profile has eight process slots (including PID 1); a 1 MiB-only machine no longer has enough memory to start userspace with this scheduler and falls back to KSh. The previous single-shell 1 MiB profile is not retained in this build. The same scheduler and 32-bit context switch as the ISO profile are used. Cached root reads do not access the FDC; writes and streaming-mode I/O remain synchronous and can briefly delay both terminals. Boot messages stay on tty1; shell I/O is not mirrored.
 
 Run `make clean && make run-img-32` after pulling. Check `ps` from both terminals, then change their working directories independently and run a command on each. Test `spawn sleep 60`, `top` and `killall sleep`. QEMU integration requires runtime testing.

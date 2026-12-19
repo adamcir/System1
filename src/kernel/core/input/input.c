@@ -2,6 +2,24 @@
 #include "module.h"
 
 static const system_input_ops_t* active_input;
+#define INPUT_PENDING_CAP 64u
+typedef struct { uint8_t keys[INPUT_PENDING_CAP]; unsigned head, count; } pending_keys_t;
+static pending_keys_t pending_keys[2];
+
+static int pending_pop(pending_keys_t* q) {
+    int key;
+    if (!q->count) return KEY_NONE;
+    key = q->keys[q->head];
+    q->head = (q->head + 1u) % INPUT_PENDING_CAP;
+    --q->count;
+    return key;
+}
+static void pending_push(pending_keys_t* q, int key) {
+    if (q->count == INPUT_PENDING_CAP) (void)pending_pop(q);
+    q->keys[(q->head + q->count) % INPUT_PENDING_CAP] = (uint8_t)key;
+    ++q->count;
+}
+
 
 int input_has_driver(void) { return active_input != 0; }
 
@@ -21,7 +39,7 @@ void input_irq_handler(void) { if (active_input) active_input->irq_handler(); }
 void input_set_poll_fallback(uint8_t v) {
     if (active_input) active_input->set_poll_fallback(v);
 }
-int input_take_key(void) {
+static int input_take_local_raw(void) {
     return active_input ? active_input->take_key() : KEY_NONE;
 }
 char input_take_char(void) {
@@ -32,7 +50,7 @@ char input_last_char(void) {
 }
 
 /* Serial terminal input is deliberately not merged with the PS/2 queue. */
-int input_take_serial_key(void) {
+static int input_take_serial_raw(void) {
     static uint8_t escape_state, escape_number, suppress_lf;
     unsigned budget = 32u;
     int ch;
@@ -95,4 +113,34 @@ int input_take_serial_key(void) {
         if (ch > 0 && ch < 128) return ch;
     }
     return KEY_NONE;
+}
+
+int input_take_key(void) {
+    int key = pending_pop(&pending_keys[0]);
+    return key != KEY_NONE ? key : input_take_local_raw();
+}
+int input_take_serial_key(void) {
+    int key = pending_pop(&pending_keys[1]);
+    return key != KEY_NONE ? key : input_take_serial_raw();
+}
+
+/* Called with IRQs disabled, at a scheduler-safe point. A foreground job
+ * can be interrupted even when it never calls read() or ioctl(). */
+int input_take_interrupt(int serial) {
+    pending_keys_t* q = &pending_keys[serial ? 1 : 0];
+    unsigned count = q->count, budget = INPUT_PENDING_CAP;
+    int key;
+    while (count--) {
+        key = pending_pop(q);
+        if (key == 3) { q->count = 0u; return 1; }
+        pending_push(q, key);
+    }
+    if (!serial) input_poll();
+    while (budget--) {
+        key = serial ? input_take_serial_raw() : input_take_local_raw();
+        if (key == KEY_NONE) break;
+        if (key == 3) { q->count = 0u; return 1; }
+        pending_push(q, key);
+    }
+    return 0;
 }

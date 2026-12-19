@@ -31,7 +31,7 @@ typedef struct {
     int exit_status;
     uint32_t priority, cpu_ticks;
     uint32_t uid, session;
-    uint8_t logon;
+    uint8_t logon, controlling_tty; /* 0 = none, 1 = tty1, 2 = ttyS0 */
     char cwd[FS_PATH_CAP];
     fd_table_t fd_table;
     uintptr_t address_space;

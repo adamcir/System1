@@ -57,11 +57,17 @@ RAMFS is the bootstrap/fallback filesystem. PID 1 supervises Logon and retries f
 
 ## Floppy memory model
 
-The i386 floppy target does not mirror the complete 1.44 MB disk in RAM.
-The stage-2 loader keeps only the FAT12 boot sector, FAT and root-directory
-metadata in low memory. File and subdirectory sectors are read through the
-floppy controller on demand. This keeps RAMFS independent from the physical
-disk image and avoids requiring memory at 0x00200000 on the historical low-memory profile. The current standard floppy QEMU target uses 4 MiB RAM.
+After SKRN validation, SLB prefetches the FAT12 volume into reserved RAM
+at 0x00100000 using BIOS track reads when at least 6 MiB of contiguous
+extended memory is reported. The cached volume excludes the physical
+swap tail. The default 8 MiB QEMU target uses this path; the 4 MiB
+profile and incomplete prefetches fall back to streaming. Paging covers
+the first 16 MiB, but the memory allocator uses only BIOS-reported usable
+memory and reserves the entire maximum cache range.
+The decoded FAT12 cluster index and bounded directory lookup cache are
+invalidated when cached sectors change. Physical writes precede cached
+writes, and cached sectors are compared with the disk before overwriting.
+The FDC motor is stopped after two seconds idle or immediately on failure.
 
 
 ## Live physical filesystem mode

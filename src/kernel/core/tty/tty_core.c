@@ -162,6 +162,7 @@ int tty_core_readline_ex(char* buf, uint32_t cap, const tty_readline_hooks_t* ho
         }
 
         if (key == 0x03) {
+            usermode_terminal_interrupt(0);
             buf[0] = '\0';
             display_putc('^');
             display_putc('C');

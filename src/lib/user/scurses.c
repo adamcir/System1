@@ -10,6 +10,7 @@ int sc_init(int input, int output) {
     int out_backend = ioctl(output, TIOCSCREENINFO, 0u);
     if (in_backend <= 0 || in_backend != out_backend) return -1;
     if (ioctl(output, TIOCCLEAR, 0u) < 0) return -1;
+    (void)ioctl(input, TIOCSINTR, 0u);
     input_fd = input;
     output_fd = output;
     active = 1;
@@ -23,6 +24,7 @@ int sc_init(int input, int output) {
 
 void sc_end(void) {
     if (!active) return;
+    (void)ioctl(input_fd, TIOCSINTR, 1u);
     (void)ioctl(output_fd, TIOCCLEAR, 0u);
     active = 0;
 }

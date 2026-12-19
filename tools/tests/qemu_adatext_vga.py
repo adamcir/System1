@@ -144,4 +144,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         floppy = pathlib.Path(tmp) / "floppy.img"
         shutil.copyfile(IMAGES / "system1-img-32.img", floppy)
-        run("i386-floppy", ["qemu-system-i386", "-m", "4M", "-drive", f"file={floppy},format=raw,if=floppy"])
+        run("i386-floppy", ["qemu-system-i386", "-m", "8M", "-drive", f"file={floppy},format=raw,if=floppy"])

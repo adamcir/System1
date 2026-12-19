@@ -7,6 +7,8 @@
  */
 static uint8_t pc_fdc_ready;
 static unsigned pc_fdc_drive;
+static uint8_t pc_fdc_cylinder;
+static uint8_t pc_fdc_position_valid;
 
 static uint8_t pc_fdc_inb(uint16_t port) {
     uint8_t value;
@@ -20,6 +22,34 @@ static void pc_fdc_outb(uint16_t port, uint8_t value) {
 
 static void pc_fdc_io_delay(void) {
     __asm__ volatile ("outb %%al, $0x80" : : "a"(0));
+}
+
+/* The PIT channel 0 counter runs even with IF cleared, including before
+ * kernel IRQ setup. Latch it without reprogramming the PIT or speaker.
+ * Mode 3 counts down by two per clock; mode 2 is slower, conservatively.
+ * Ignore reload transitions rather than assuming a firmware divisor.
+ * A finite sample budget prevents a broken timer from hanging the boot. */
+static uint16_t pc_fdc_pit_counter(void) {
+    pc_fdc_outb(0x43u, 0x00u);
+    uint16_t low = pc_fdc_inb(0x40u);
+    return (uint16_t)(low | (uint16_t)pc_fdc_inb(0x40u) << 8);
+}
+
+static int pc_fdc_delay_ms(uint32_t ms) {
+    uint32_t elapsed = 0u;
+    uint32_t target = ms * 2387u;
+    uint32_t stagnant = 0u, samples = 0u;
+    uint16_t previous = pc_fdc_pit_counter();
+    while (elapsed < target) {
+        if (++samples >= 4000000u) return FS_ERR_READ_ONLY;
+        uint16_t current = pc_fdc_pit_counter();
+        if (current < previous) elapsed += (uint16_t)(previous - current);
+        if (current == previous) {
+            if (++stagnant >= 100000u) return FS_ERR_READ_ONLY;
+        } else stagnant = 0u;
+        previous = current;
+    }
+    return FS_OK;
 }
 
 
@@ -104,17 +134,16 @@ static int pc_fdc_reset(void) {
     int rc;
 
     pc_fdc_outb(FDC_DOR, 0x00u);
-    for (i = 0u; i < 10000u; ++i) {
-        pc_fdc_io_delay();
-    }
+    for (i = 0u; i < 32u; ++i) pc_fdc_io_delay();
     pc_fdc_outb(FDC_DOR, (uint8_t)(0x0cu | pc_fdc_drive | (0x10u << pc_fdc_drive)));
     pc_fdc_outb(FDC_CCR, 0x00u);
-    for (i = 0u; i < 10000u; ++i) {
-        pc_fdc_io_delay();
-    }
+    /* Real 3.5-inch drives need time to reach rotational speed. */
+    rc = pc_fdc_delay_ms(500u);
+    if (rc != FS_OK) return rc;
 
     for (i = 0u; i < 4u; ++i) {
-        (void)pc_fdc_sense_interrupt(&st0, &cyl);
+        rc = pc_fdc_sense_interrupt(&st0, &cyl);
+        if (rc != FS_OK && rc != FS_ERR_NOT_FOUND) return rc;
     }
 
     rc = pc_fdc_send(0x03u);
@@ -143,13 +172,16 @@ static int pc_fdc_recalibrate(void) {
         return rc;
     }
 
-    for (i = 0u; i < 100000u; ++i) {
+    for (i = 0u; i < 2000u; ++i) {
         rc = pc_fdc_sense_interrupt(&st0, &cyl);
         if (rc != FS_OK && rc != FS_ERR_NOT_FOUND) return rc;
-        pc_fdc_io_delay();
         if (rc == FS_OK && (st0 & 0x20u) != 0u) {
-            return (cyl == 0u) ? FS_OK : FS_ERR_READ_ONLY;
+            if ((st0 & 0xc0u) || cyl != 0u) return FS_ERR_READ_ONLY;
+            pc_fdc_cylinder = 0u;
+            pc_fdc_position_valid = 1u;
+            return FS_OK;
         }
+        if (pc_fdc_delay_ms(1u) != FS_OK) return FS_ERR_READ_ONLY;
     }
 
     return FS_ERR_READ_ONLY;
@@ -181,6 +213,7 @@ static int pc_fdc_seek(uint8_t cylinder, uint8_t head) {
     uint8_t st0 = 0u;
     uint8_t cyl = 0u;
 
+    if (pc_fdc_position_valid && pc_fdc_cylinder == cylinder) return FS_OK;
     rc = pc_fdc_send(0x0Fu);
     if (rc != FS_OK) {
         return rc;
@@ -194,13 +227,16 @@ static int pc_fdc_seek(uint8_t cylinder, uint8_t head) {
         return rc;
     }
 
-    for (i = 0u; i < 100000u; ++i) {
+    for (i = 0u; i < 2000u; ++i) {
         rc = pc_fdc_sense_interrupt(&st0, &cyl);
         if (rc != FS_OK && rc != FS_ERR_NOT_FOUND) return rc;
-        pc_fdc_io_delay();
         if (rc == FS_OK && (st0 & 0x20u) != 0u) {
-            return (cyl == cylinder) ? FS_OK : FS_ERR_READ_ONLY;
+            if ((st0 & 0xc0u) || cyl != cylinder) return FS_ERR_READ_ONLY;
+            pc_fdc_cylinder = cylinder;
+            pc_fdc_position_valid = 1u;
+            return pc_fdc_delay_ms(15u);
         }
+        if (pc_fdc_delay_ms(1u) != FS_OK) return FS_ERR_READ_ONLY;
     }
 
     return FS_ERR_READ_ONLY;
@@ -243,7 +279,7 @@ static int pc_fdc_transfer_sector(void* sector_buffer, uint32_t lba, uint8_t wri
     uint32_t i;
     int rc;
 
-    if (sector_buffer == 0) {
+    if (sector_buffer == 0 || lba >= 2880u || addr >= 0x1000000u) {
         return FS_ERR_INVALID;
     }
 
@@ -291,7 +327,7 @@ static int pc_fdc_transfer_sector(void* sector_buffer, uint32_t lba, uint8_t wri
     if (rc != FS_OK) {
         return rc;
     }
-    rc = pc_fdc_send(FDC_SECTORS_PER_TRACK);
+    rc = pc_fdc_send(sector); /* EOT: only this sector, matching DMA count */
     if (rc != FS_OK) {
         return rc;
     }
@@ -318,20 +354,39 @@ static int pc_fdc_transfer_sector(void* sector_buffer, uint32_t lba, uint8_t wri
     return FS_OK;
 }
 
+static void pc_fdc_reset_state(void) {
+    /* Keep controller enabled, clear all motor bits; force recalibration
+     * on the next access. Safe to invoke from the idle timer. */
+    pc_fdc_outb(FDC_DOR, (uint8_t)(0x0cu | pc_fdc_drive));
+    pc_fdc_ready = 0u;
+    pc_fdc_position_valid = 0u;
+}
+
 static int pc_fdc_select(unsigned drive) {
     if (drive > 1u) return FS_ERR_INVALID;
-    if (pc_fdc_drive != drive) { pc_fdc_ready = 0u; pc_fdc_drive = drive; }
+    if (pc_fdc_drive != drive) { pc_fdc_reset_state(); pc_fdc_drive = drive; }
     return FS_OK;
+}
+
+static int pc_fdc_transfer_retry(void* buffer, uint32_t lba, uint8_t write) {
+    int rc = FS_ERR_INVALID;
+    for (unsigned attempt = 0u; attempt < 2u; ++attempt) {
+        rc = pc_fdc_transfer_sector(buffer, lba, write);
+        if (rc == FS_OK) return rc;
+        pc_fdc_reset_state();
+        if (rc == FS_ERR_INVALID) break;
+    }
+    return rc;
 }
 
 static int pc_fdc_read_drive(unsigned drive, void* buffer, uint32_t lba) {
     if (pc_fdc_select(drive) != FS_OK) return FS_ERR_INVALID;
-    return pc_fdc_transfer_sector(buffer, lba, 0u);
+    return pc_fdc_transfer_retry(buffer, lba, 0u);
 }
 
 static int pc_fdc_write_drive(unsigned drive, const void* buffer, uint32_t lba) {
     if (pc_fdc_select(drive) != FS_OK) return FS_ERR_INVALID;
-    return pc_fdc_transfer_sector((void*)buffer, lba, 1u);
+    return pc_fdc_transfer_retry((void*)buffer, lba, 1u);
 }
 
 static unsigned pc_fdc_drive_mask(void) {
@@ -349,9 +404,6 @@ static int pc_fdc_write_sector_buffer(const void* sector_buffer, uint32_t lba) {
 }
 
 
-static void pc_fdc_reset_state(void) {
-    pc_fdc_ready = 0u;
-}
 
 #ifndef SYSTEM1_SMOD_FDC
 static const system_floppy_controller_ops_t pc_fdc_ops = {

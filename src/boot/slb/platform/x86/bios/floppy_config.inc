@@ -88,7 +88,7 @@ slb_entry_lba:
     sub ax, 2
     add ax, [data_lba]
     jc .bad
-    cmp ax, 2880
+    cmp ax, [volume_sectors]
     jae .bad
     clc
     ret

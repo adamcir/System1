@@ -2,13 +2,14 @@
 #include "paging.h"
 #include "tty.h"
 #include "klog.h"
+#include "floppy_boot.h"
 
 #define MM_MB2_BOOTLOADER_MAGIC 0x36D76289u
 #define MM_FLOPPY_MAGIC 0x53314D47u
 #define MM_PAGE_SIZE 4096u
 #define MM_LOW_MEMORY_LIMIT 0x00100000u
 #if defined(SYSTEM1_FLOPPY_BOOT)
-#define MM_MAX_PAGES (0x00400000u / MM_PAGE_SIZE)
+#define MM_MAX_PAGES (FLOPPY_IDENTITY_LIMIT / MM_PAGE_SIZE)
 #else
 #define MM_MAX_PAGES (0x04000000u / MM_PAGE_SIZE)
 #endif
@@ -83,31 +84,24 @@ static void mm_print_hex_u32(uint32_t value) {
     tty_hex_u32(value);
 }
 
-static void mm_clear_pages(void) {
-    uint32_t i;
+enum { MM_PAGE_FREE = 0u, MM_PAGE_ALLOCATED, MM_PAGE_UNAVAILABLE, MM_PAGE_RESERVED };
 
-    for (i = 0u; i < MM_MAX_PAGES; ++i) {
-        g_page_used[i] = 1u;
-    }
+static void mm_clear_pages(void) {
+    for (uint32_t i = 0u; i < MM_MAX_PAGES; ++i) g_page_used[i] = MM_PAGE_UNAVAILABLE;
     g_total_pages = 0u;
-    g_used_pages = MM_MAX_PAGES;
+    g_used_pages = 0u;
 }
 
-static void mm_set_page_used(uint32_t page, uint8_t used) {
-    if (page >= MM_MAX_PAGES) {
-        return;
-    }
+static void mm_discover_page(uint32_t page) {
+    if (page >= MM_MAX_PAGES || g_page_used[page] != MM_PAGE_UNAVAILABLE) return;
+    g_page_used[page] = MM_PAGE_FREE;
+    ++g_total_pages;
+}
 
-    if (g_page_used[page] == used) {
-        return;
-    }
-
-    g_page_used[page] = used;
-    if (used != 0u) {
-        ++g_used_pages;
-    } else {
-        --g_used_pages;
-    }
+static void mm_reserve_page(uint32_t page) {
+    if (page >= MM_MAX_PAGES || g_page_used[page] != MM_PAGE_FREE) return;
+    g_page_used[page] = MM_PAGE_RESERVED;
+    ++g_used_pages;
 }
 
 static void mm_mark_range_free(uint32_t start, uint32_t end) {
@@ -128,7 +122,7 @@ static void mm_mark_range_free(uint32_t start, uint32_t end) {
     }
 
     for (addr = start; addr < end; addr += MM_PAGE_SIZE) {
-        mm_set_page_used(addr / MM_PAGE_SIZE, 0u);
+        mm_discover_page(addr / MM_PAGE_SIZE);
     }
 }
 
@@ -150,20 +144,8 @@ static void mm_mark_range_used(uint32_t start, uint32_t end) {
     }
 
     for (addr = start; addr < end; addr += MM_PAGE_SIZE) {
-        mm_set_page_used(addr / MM_PAGE_SIZE, 1u);
+        mm_reserve_page(addr / MM_PAGE_SIZE);
     }
-}
-
-static void mm_count_total_pages(void) {
-    uint32_t i;
-
-    g_total_pages = 0u;
-    for (i = 0u; i < MM_MAX_PAGES; ++i) {
-        if (g_page_used[i] == 0u) {
-            ++g_total_pages;
-        }
-    }
-    g_total_pages += g_used_pages;
 }
 
 static void mm_mark_mb2_usable(uint32_t boot_info_ptr) {
@@ -191,12 +173,11 @@ static void mm_mark_mb2_usable(uint32_t boot_info_ptr) {
             while (entry_ptr + sizeof(mm_mb2_mmap_entry_t) <= mmap_end) {
                 const mm_mb2_mmap_entry_t* entry = (const mm_mb2_mmap_entry_t*)entry_ptr;
 
-                if (entry->type == 1u && entry->addr < 0x100000000ull) {
-                    uint64_t end64 = entry->addr + entry->len;
-                    if (end64 > 0x100000000ull) {
-                        end64 = 0x100000000ull;
-                    }
-                    mm_mark_range_free((uint32_t)entry->addr, (uint32_t)end64);
+                uint64_t limit = paging_identity_limit();
+                if (entry->type == 1u && entry->addr < limit) {
+                    uint64_t len = entry->len;
+                    if (len > limit - entry->addr) len = limit - entry->addr;
+                    mm_mark_range_free((uint32_t)entry->addr, (uint32_t)(entry->addr + len));
                 }
 
                 entry_ptr += mmap->entry_size;
@@ -240,7 +221,10 @@ static void mm_reserve_common(uint32_t boot_magic, uint32_t boot_info_ptr) {
     if (boot_magic == MM_MB2_BOOTLOADER_MAGIC && boot_info_ptr != 0u) {
         mm_reserve_mb2_regions(boot_info_ptr);
     } else if (boot_magic == MM_FLOPPY_MAGIC && boot_info_ptr != 0u) {
+        const floppy_boot_info_t* info = (const floppy_boot_info_t*)(uintptr_t)boot_info_ptr;
         mm_mark_range_used(boot_info_ptr, boot_info_ptr + MM_PAGE_SIZE);
+        if (info->floppy_image_addr == FLOPPY_CACHE_BASE)
+            mm_mark_range_used(FLOPPY_CACHE_BASE, FLOPPY_CACHE_BASE + FLOPPY_CACHE_BYTES);
     }
 }
 
@@ -262,7 +246,8 @@ void* mm_core_alloc_pages(uint32_t count) {
             ++run;
             if (run == count) {
                 for (j = 0u; j < count; ++j) {
-                    mm_set_page_used(start + j, 1u);
+                    g_page_used[start + j] = MM_PAGE_ALLOCATED;
+                    ++g_used_pages;
                 }
                 return (void*)(uintptr_t)(start * MM_PAGE_SIZE);
             }
@@ -283,9 +268,15 @@ void mm_core_free_pages(void* ptr, uint32_t count) {
         return;
     }
 
+    if (addr >= paging_identity_limit()) return;
     page = (uint32_t)(addr / MM_PAGE_SIZE);
-    for (i = 0u; i < count && (page + i) < MM_MAX_PAGES; ++i) {
-        mm_set_page_used(page + i, 0u);
+    if (page >= MM_MAX_PAGES || count > MM_MAX_PAGES - page) return;
+    /* Never release firmware holes, kernel pages, or the boot RAM cache. */
+    for (i = 0u; i < count; ++i)
+        if (g_page_used[page + i] != MM_PAGE_ALLOCATED) return;
+    for (i = 0u; i < count; ++i) {
+        g_page_used[page + i] = MM_PAGE_FREE;
+        --g_used_pages;
     }
 }
 
@@ -416,7 +407,7 @@ int mm_core_init(uint32_t boot_magic, uint32_t boot_info_ptr) {
         mm_mark_range_free(MM_LOW_MEMORY_LIMIT, (uint32_t)paging_identity_limit());
     }
     mm_reserve_common(boot_magic, boot_info_ptr);
-    mm_count_total_pages();
+
 
     g_heap_head = 0;
     g_heap_tail = 0;

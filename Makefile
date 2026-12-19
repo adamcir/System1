@@ -20,7 +20,7 @@ USERLAND_STAGE_ENV := SPRG_VERSION=$(SPRG_VERSION) WITH_SMU=$(WITH_SMU) WITH_INI
 
 QEMU32       ?= qemu-system-i386 -m 32M
 QEMU64       ?= qemu-system-x86_64 -m 64M
-QEMUFLP      ?= qemu-system-i386 -m 4M
+QEMUFLP      ?= qemu-system-i386 -m 8M
 QEMU_AUDIO_BACKEND ?= pa
 QEMU_AUDIO_ARGS ?= -audiodev $(QEMU_AUDIO_BACKEND),id=pcspk -machine pcspk-audiodev=pcspk
 
@@ -411,3 +411,11 @@ demos:
 	    done; \
 	done; \
 	mv "$$img" build/artifacts/demos/demos.img
+
+.PHONY: floppy-check
+floppy-check:
+	$(MAKE) img-32 WITH_TESTS=1
+	mkdir -p build/host-tests
+	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -Iinclude -Isrc/kernel/core/fs -Isrc/kernel/arch/i386/modules/klog tools/tests/floppy_idle_test.c src/kernel/core/fs/floppy_controller_core.c src/kernel/core/fs/block_core.c -o build/host-tests/floppy-idle
+	build/host-tests/floppy-idle
+	python3 tools/tests/qemu_floppy_cache.py

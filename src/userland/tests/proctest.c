@@ -8,10 +8,14 @@ static int fail(const char* msg) {
     write(2,msg,n); write(2,"\n",1); return 1;
 }
 int main(int argc,char** argv,char** envp) {
-    volatile int local=17;
+    volatile unsigned local=17;
     int pid,status,before=getpid();
     char* args[]={"/sbin/proctest.prg","child",0};
     (void)argv; (void)envp;
+    if(argc==2 && argv[1][0]=='s') {
+        write(1,"SPIN READY\n",11);
+        for (;;) local++;
+    }
     if(argc==2)return 23;
     pid=fork();
     if(pid<0)return fail("PROC TEST: fork failed");

@@ -77,6 +77,8 @@ int usermode_fork(void) {
     child->state = PROCESS_STATE_RUNNABLE;
     child->logon = 0u;
     t->proc = child;
+    t->foreground_job = running->foreground_job;
+    t->raw_interrupt = running->raw_interrupt;
     FORK_SAVE_FP(t->fx);
     frame = (uintptr_t*)(running->stack + USERMODE_KERNEL_STACK_SIZE) - FORK_FRAME_WORDS;
     ks = (uintptr_t*)child->kernel_stack - FORK_FRAME_WORDS;

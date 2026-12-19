@@ -11,6 +11,8 @@
 #define TIOCPOLLKEY     0x5306u
 #define TIOCSCREENINFO  0x5307u
 #define TIOCDRAWFRAME   0x5308u
+/* Per-process terminal interrupt: 1 = Ctrl+C interrupts, 0 = raw key. */
+#define TIOCSINTR       0x5309u
 
 #define TTY_SCREEN_VGA 1u
 #define TTY_SCREEN_ANSI 2u

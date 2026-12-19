@@ -208,4 +208,4 @@ disk. COM1 supports transmit and polled receive through ABI revision 4. VGA and 
 
 ## Current validation and limits
 
-The standard floppy run target uses 4 MiB RAM. Rebuild all modules when changing the module ABI (`make smod-check`). Runtime removal, arbitrary relocation and dependency resolution are not documented as supported. A module is trusted kernel code, not a sandboxed application. Host validation does not establish hardware or QEMU runtime correctness.
+The standard floppy run target uses 8 MiB RAM; 4 MiB streaming boot remains supported. Rebuild all modules when changing the module ABI (`make smod-check`). Runtime removal, arbitrary relocation and dependency resolution are not documented as supported. A module is trusted kernel code, not a sandboxed application. Host validation does not establish hardware or QEMU runtime correctness.

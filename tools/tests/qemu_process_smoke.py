@@ -443,7 +443,7 @@ def run_floppy(mode):
         if mode == "no-vga":
             subprocess.run(["mdel", "-i", str(image), "::/boot/modules/vga.mod"], check=True)
             name += "-no-vga"
-        args = ["qemu-system-i386", "-m", "4M", "-drive",
+        args = ["qemu-system-i386", "-m", os.environ.get("SYSTEM1_FLOPPY_RAM", "8M"), "-drive",
                 f"file={image},format=raw,if=floppy"]
         if mode == "media":
             args += ["-boot", "a"] + custom_media(tmp, 1)

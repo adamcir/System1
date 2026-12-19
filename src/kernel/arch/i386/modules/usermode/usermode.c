@@ -13,6 +13,9 @@
 #include "fs_core.h"
 #include "mm_core.h"
 #include "user_vm_core.h"
+#include "input.h"
+#include "tty.h"
+#include "module.h"
 
 /* Protected-mode i386 SPRG v1 userspace. */
 #define GDT_KERNEL_CODE 0x08u
@@ -83,7 +86,8 @@ typedef struct {
     uintptr_t rsp, backing, stack;
     user_vm_t* vm;
     uint64_t wake;
-    uint32_t wait_pid;
+    uint32_t wait_pid, foreground_job;
+    uint8_t raw_interrupt;
     int wait_status;
     int32_t credit;
     uint8_t detached;
@@ -350,6 +354,8 @@ static void finish_task(task_t* t, int status, int signal) {
     { task_t* init = find_task(1u); if (init && init->wait_pid == 0xffffffffu) init->proc->state = PROCESS_STATE_RUNNABLE; }
 }
 
+#include "usermode_interrupt.inc"
+
 /* Weighted round robin: accrue weight for each runnable task, select the
  * highest credit, then charge the total runnable weight. Higher numeric
  * priority buys more quanta without permanently starving lower priorities.
@@ -365,6 +371,7 @@ static int schedule_locked(void) {
     int pick;
     uint64_t now = timer_ticks_get();
     if (!old) return 0;
+    foreground_poll_locked();
     for (i = 1u; i < PROCESS_MAX; ++i) {
         task_t* t = &tasks[i];
         if (t != old && t->proc && t->detached &&
@@ -571,6 +578,7 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
     task_select_memory(running);
     if (rc < 0) goto done;
     if (replace) {
+        running->raw_interrupt = 0u;
         task_release_memory(running);
         running->backing = t->backing;
         running->vm = t->vm;
@@ -608,6 +616,7 @@ static int task_launch(const char* path, char* const argv[], char* const envp[],
         child->uid = SYSTEM1_UID_NONE;
         child->session = child->pid;
         child->logon = 1u;
+        child->controlling_tty = fd_core_terminal_id(&child->fd_table, 0);
     }
     /* Never elevate the calling process. Only this authenticated child
        and its descendants inherit root; the session ID is unchanged. */
@@ -651,6 +660,7 @@ static int usermode_exec_wait(const char* path, char* const argv[], char* const 
     uint32_t flags;
     if (rc < 0) return rc;
     flags = irq_save();
+    if (running->proc->controlling_tty) child->foreground_job = child->proc->pid;
     while (child->proc->state != PROCESS_STATE_ZOMBIE) {
         running->wait_pid = child->proc->pid;
         running->proc->state = PROCESS_STATE_BLOCKED;

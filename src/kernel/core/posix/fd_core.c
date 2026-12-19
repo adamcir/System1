@@ -311,7 +311,7 @@ static int fd_serial_readline(char* out, uint32_t cap) {
             continue;
         }
         if (k == '\n' || k == 3) {
-            if (k == 3) n = 0u;
+            if (k == 3) { usermode_terminal_interrupt(1); n = 0u; }
             smod_serial_write('\n');
             out[n] = 0;
             return (int)n;
@@ -618,6 +618,11 @@ static int fd_terminal_input(const fd_description_t* desc) {
          (desc->flags & FS_O_RDWR) != FS_O_WRONLY));
 }
 
+uint8_t fd_core_terminal_id(fd_table_t* table, int fd) {
+    fd_description_t* desc = fd_description(table, fd);
+    return fd_is_terminal(desc) ? (fd_serial_terminal(desc) ? 2u : 1u) : 0u;
+}
+
 int fd_core_isatty(int fd) {
     fd_table_t* table;
     fd_description_t* desc;
@@ -641,6 +646,12 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
     if (desc == 0) return -POSIX_EBADF;
     if (!fd_is_terminal(desc)) {
         return -POSIX_ENOTTY;
+    }
+
+    if (request == TIOCSINTR) {
+        if (!fd_terminal_input(desc) || arg > 1u) return -POSIX_EINVAL;
+        usermode_set_interrupt_mode((int)arg);
+        return 0;
     }
 
     if (request == TIOCSCREENINFO) {
@@ -685,6 +696,7 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg) {
                 signal_raise(HW_RESET);
                 continue;
             }
+            if (key == 3) usermode_terminal_interrupt(fd_serial_terminal(desc));
             return key;
         }
     }

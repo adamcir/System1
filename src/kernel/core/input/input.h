@@ -42,6 +42,7 @@ void input_irq_handler(void);
 void input_set_poll_fallback(uint8_t enabled);
 int input_take_key(void);
 int input_take_serial_key(void);
+int input_take_interrupt(int serial);
 char input_take_char(void);
 char input_last_char(void);
 #endif

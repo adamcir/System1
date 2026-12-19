@@ -179,3 +179,27 @@ the last boot phase and bottom disk-request row.
 Run the corrupt-kernel popup regression after building a floppy image:
 
     python3 tools/tests/qemu_slb_diagnostics.py
+
+
+## Floppy prefetch, indexing and motor control
+
+After validating SKRN, the floppy loader checks BIOS E820 (with AH=88h
+fallback when E820 is absent) for contiguous usable extended memory.
+With at least 6 MiB above 1 MiB it verifies A20 and prefetches the FAT
+volume at 0x00100000 in track-bounded BIOS reads. A failing multi-sector
+request is retried and then reduced to one sector. Partial images never
+become active caches. The kernel reserves the complete maximum cache
+range, uses decoded FAT cluster indexing and a bounded positive directory
+lookup cache, and updates cache sectors only after successful physical
+writes. If the cached sector differs from the physical sector, writes to
+the cached volume are blocked for the rest of the boot. This detects
+external changes; do not exchange the mounted boot floppy. Swap is not
+prefetched. On smaller systems or failed prefetch, the FAT/root metadata
+cache and streaming path remain available.
+
+The default floppy entry uses timeout=0 to avoid depending on a BIOS
+timer/menu countdown. The runtime floppy controller has bounded retries,
+PIT-counter-based spin-up and seek delays (even before IRQ setup),
+DMA-address checks, cylinder tracking, and a 2-second motor idle timeout.
+On failure it resets state and stops the motor immediately. FAT volume
+writes are synchronous; there is no deferred dirty cache to flush.

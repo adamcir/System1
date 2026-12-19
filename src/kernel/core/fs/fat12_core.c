@@ -56,6 +56,55 @@ struct fat12_volume {
 
 static fat12_volume_t root_volume;
 static fat12_volume_t* volume = &root_volume;
+/* Root-only decoded FAT chain index plus bounded positive filename cache.
+ * The backing FAT bytes live in reserved, write-through boot RAM.
+ * All mutations invalidate these indexes before subsequent lookups. */
+#define FAT12_DIR_CACHE_CAP 32u
+typedef struct {
+    uint32_t dir, cluster, size;
+    uint8_t attr, valid;
+    char name[FS_NAME_CAP];
+} fat12_dir_cache_t;
+static const uint8_t* root_ram_fat;
+static uint16_t* root_cluster_index;
+static uint8_t root_index_dirty;
+static fat12_dir_cache_t* root_dir_cache;
+static uint32_t root_dir_cursor;
+
+static void fat12_rebuild_ram_index(void) {
+    for (uint32_t cluster = 0u; cluster < root_volume.cluster_count + 2u; ++cluster) {
+        uint32_t offset = cluster + cluster / 2u;
+        uint16_t value = (uint16_t)(root_ram_fat[offset] | ((uint16_t)root_ram_fat[offset+1u] << 8));
+        root_cluster_index[cluster] = (uint16_t)((cluster & 1u) ? value >> 4 : value & 0xfffu);
+    }
+    root_index_dirty = 0u;
+}
+
+int fat12_core_enable_ram_index(const uint8_t* fat, uint32_t bytes) {
+    uint32_t count = root_volume.cluster_count + 2u;
+    if (!fat || root_volume.fat_bits != 12u || count < 3u || count > 4087u ||
+        ((count - 1u) + (count - 1u)/2u + 2u) > bytes) return FS_ERR_INVALID;
+    root_cluster_index = kmalloc_core(count * sizeof(*root_cluster_index));
+    if (!root_cluster_index) return FS_ERR_NO_SPACE;
+    root_dir_cache = kmalloc_core(FAT12_DIR_CACHE_CAP * sizeof(*root_dir_cache));
+    if (!root_dir_cache) {
+        kfree_core(root_cluster_index);
+        root_cluster_index = 0;
+        return FS_ERR_NO_SPACE;
+    }
+    root_ram_fat = fat;
+    fat12_core_invalidate_ram_index();
+    fat12_rebuild_ram_index();
+    return FS_OK;
+}
+
+void fat12_core_invalidate_ram_index(void) {
+    root_index_dirty = 1u;
+    root_dir_cursor = 0u;
+    if (root_dir_cache)
+        for (uint32_t i = 0u; i < FAT12_DIR_CACHE_CAP; ++i) root_dir_cache[i].valid = 0u;
+}
+
 /* VFS operations are serialized on the single CPU; scratch can be shared. */
 static uint8_t g_fat12_sector[512];
 static uint8_t g_fat12_work_sector[512];
@@ -1845,6 +1894,11 @@ static int fat_read_entry(uint32_t cluster, uint32_t* value) {
     uint32_t offset, next;
     uint8_t sec_buf[512];
     if (!fat12_valid_cluster(cluster)) return FS_ERR_INVALID;
+    if (volume == &root_volume && root_cluster_index) {
+        if (root_index_dirty) fat12_rebuild_ram_index();
+        *value = root_cluster_index[cluster];
+        return FS_OK;
+    }
     if (volume->fat_bits == 12u) offset = cluster + cluster / 2u;
     else if (volume->fat_bits == 16u) offset = cluster * 2u;
     else offset = cluster * 4u;
@@ -1897,7 +1951,7 @@ static int fat_file_size_valid(uint32_t size) {
     return !size || (size - 1u) / cluster_bytes < volume->cluster_count;
 }
 
-static int fat12_find_entry_in_dir(uint32_t dir_cluster, const char* name, uint32_t* out_cluster, uint8_t* out_attr, uint32_t* out_size) {
+static int fat12_scan_entry_in_dir(uint32_t dir_cluster, const char* name, uint32_t* out_cluster, uint8_t* out_attr, uint32_t* out_size) {
     uint32_t current_cluster = dir_cluster;
     char entry_name[FS_NAME_CAP];
     char lfn_name[FS_NAME_CAP];
@@ -2007,6 +2061,37 @@ static int fat12_find_entry_in_dir(uint32_t dir_cluster, const char* name, uint3
         }
         return FS_ERR_NOT_FOUND;
     }
+}
+
+static int fat12_find_entry_in_dir(uint32_t dir_cluster, const char* name,
+                                  uint32_t* out_cluster, uint8_t* out_attr, uint32_t* out_size) {
+    uint32_t cluster, size;
+    uint8_t attr;
+    int rc;
+    if (volume != &root_volume || !root_dir_cache)
+        return fat12_scan_entry_in_dir(dir_cluster, name, out_cluster, out_attr, out_size);
+    for (uint32_t i = 0u; i < FAT12_DIR_CACHE_CAP; ++i) {
+        fat12_dir_cache_t* entry = &root_dir_cache[i];
+        if (entry->valid && entry->dir == dir_cluster && fat12_name_eq(entry->name, name)) {
+            if (out_cluster) *out_cluster = entry->cluster;
+            if (out_attr) *out_attr = entry->attr;
+            if (out_size) *out_size = entry->size;
+            return FS_OK;
+        }
+    }
+    rc = fat12_scan_entry_in_dir(dir_cluster, name, &cluster, &attr, &size);
+    if (rc != FS_OK) return rc;
+    fat12_dir_cache_t* entry = &root_dir_cache[root_dir_cursor++ % FAT12_DIR_CACHE_CAP];
+    entry->dir = dir_cluster;
+    entry->cluster = cluster;
+    entry->attr = attr;
+    entry->size = size;
+    fat12_copy_string(entry->name, sizeof(entry->name), name);
+    entry->valid = 1u;
+    if (out_cluster) *out_cluster = cluster;
+    if (out_attr) *out_attr = attr;
+    if (out_size) *out_size = size;
+    return FS_OK;
 }
 
 static int fat12_resolve_path_info(const char* path, uint32_t* out_cluster, uint8_t* out_is_dir, uint32_t* out_size) {

@@ -2,7 +2,7 @@
 
 System/1 is a small educational operating system written mainly in C and assembly. It uses a custom kernel, its own SPRG executable format, and the System Multi Utils userspace with MultiShell (MSh) and AdaText.
 
-System/1 supports i386 and native x86-64 Ring 3 userspace, including a compact i386 floppy profile (4 MiB RAM by default). FAT12 provides writable floppy storage; ISO9660 is read-only. QEMU is the recommended test environment.
+System/1 supports i386 and native x86-64 Ring 3 userspace, including a compact i386 floppy profile (8 MiB RAM by default, streaming fallback at 4 MiB). FAT12 provides writable floppy storage; ISO9660 is read-only. QEMU is the recommended test environment.
 
 ## Current features
 
@@ -250,7 +250,7 @@ The x86-64 target builds native 64-bit SMU and runs SPRG v2 and legacy v1 progra
 make run-img-32
 ```
 
-The floppy target uses a writable FAT12 root filesystem. The normal `make run-img-32` command uses 4 MiB RAM by default and starts independent VGA and COM1 Logon sessions when the devices are available. To interact with COM1 on the host, configure a serial backend, e.g. `make run-img-32 QEMUFLP="qemu-system-i386 -m 4M -serial stdio"`. The older 1 MiB single-shell configuration is no longer supported for userspace.
+The floppy target uses a writable FAT12 root filesystem. The normal `make run-img-32` command uses 8 MiB RAM by default, prefetches the FAT12 volume into RAM, and starts independent VGA and COM1 Logon sessions when the devices are available. To interact with COM1 on the host, configure a serial backend, e.g. `make run-img-32 QEMUFLP="qemu-system-i386 -m 8M -serial stdio"`. The older 1 MiB single-shell configuration is no longer supported for userspace.
 
 ---
 *System/1 - by Adam Cir (Adava), Adava Software / Adava Development in 2026. The OS is under license GPLv3.*
@@ -268,3 +268,19 @@ make password-check
 ```
 
 These host checks do not replace interactive QEMU or physical hardware testing.
+
+### Floppy RAM cache and hardware compatibility
+
+SLB loads SKRN first, then uses BIOS track reads to prefetch the FAT12
+volume into reserved RAM when at least 6 MiB of contiguous extended
+memory is available (typically an 8 MiB machine). Lower-memory systems
+retain streaming reads. The kernel builds a FAT chain index and a bounded
+directory lookup cache; reads from cached files never require the FDC.
+Writes are synchronous and compared against the cached sector before
+being committed to disk. A detected mismatch disables cached writes
+until reboot. The mounted boot floppy must not be removed/replaced.
+Swap-tail sectors are always physical I/O. The FDC motor stops after
+two seconds of inactivity or immediately after a failed transfer.
+
+On the floppy profile MSh keeps command history in RAM by default; set
+`history_persist=1` in `/etc/msh.cfg` to restore history writes to disk.

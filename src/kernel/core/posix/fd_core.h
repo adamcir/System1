@@ -49,5 +49,6 @@ int fd_core_ioctl(int fd, uint32_t request, uint32_t arg);
 int fd_core_dup(int oldfd);
 int fd_core_dup2(int oldfd, int newfd);
 int fd_core_isatty(int fd);
+uint8_t fd_core_terminal_id(fd_table_t* table, int fd);
 
 #endif
